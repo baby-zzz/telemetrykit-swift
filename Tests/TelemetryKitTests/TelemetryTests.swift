@@ -151,16 +151,16 @@ struct TelemetryTests {
         #expect(payloads.count == 1 && payloads[0].events?.map(\.name) == ["session_start"])
         let first = payloads[0].meta.session?.id
 
-        box.now = box.now + 10 * 60 // active within the timeout: still the same session, no event
+        box.now += 10 * 60 // active within the timeout: still the same session, no event
         client.touchSession()
         #expect(client.pendingCount == 0)
-        box.now = box.now + 14 * 60 // 14 min after the last touch: still running (the touch extended it)
+        box.now += 14 * 60 // 14 min after the last touch: still running (the touch extended it)
         client.record(Self.event("e"))
         #expect(await client.flush())
         payloads = try await transport.payloads()
         #expect(payloads.last?.events?.map(\.name) == ["e"] && payloads.last?.meta.session?.id == first)
 
-        box.now = box.now + 16 * 60 // after the timeout: a new session
+        box.now += 16 * 60 // after the timeout: a new session
         client.touchSession()
         #expect(await client.flush())
         payloads = try await transport.payloads()
@@ -256,7 +256,7 @@ struct TelemetryTests {
         #expect(await client.flush())
         let first = try await transport.payloads().first?.meta.session?.id
 
-        box.now = box.now + 16 * 60 // the session timed out
+        box.now += 16 * 60 // the session timed out
         client.setUser("sub-1")
         #expect(await client.flush())
         let payload = try #require(try await transport.payloads().last)
