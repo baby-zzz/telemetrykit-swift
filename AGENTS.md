@@ -16,7 +16,7 @@ Instructions for coding agents (and humans) working on TelemetryKit for Swift.
 - The wire format is the Grafana Faro receiver's JSON (`FaroPayload`); keep it compatible with Alloy's `faro.receiver`.
 
 ## Checks
-- `swift build` and `swift test` must pass (Swift Testing). The UIKit parts build and test with `xcodebuild -scheme telemetrykit-swift-Package -destination 'platform=iOS Simulator,name=<device>' test` (`generic/platform=iOS Simulator` for a build only).
+- `swift build` and `swift test --no-parallel` must pass (Swift Testing; serialized because the core and companion test targets run in one process and both install the global `Telemetry` client). The UIKit parts build and test with `xcodebuild -scheme telemetrykit-swift-Package -destination 'platform=iOS Simulator,name=<device>' test` (`generic/platform=iOS Simulator` for a build only).
 - `swiftlint lint` when SwiftLint is installed; fix code rather than adding inline suppressions.
 - CI: GitHub Actions (`.github/workflows/ci.yml`).
 

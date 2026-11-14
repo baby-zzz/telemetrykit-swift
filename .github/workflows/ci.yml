@@ -17,7 +17,7 @@ jobs:
       - name: Build
         run: swift --version && swift build
       - name: Test
-        run: swift test
+        run: swift test --no-parallel
       - name: SwiftLint
         run: |
           if command -v swiftlint >/dev/null; then swiftlint lint --quiet; else echo "SwiftLint not installed: skipped"; fi

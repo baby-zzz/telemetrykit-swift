@@ -308,7 +308,7 @@ one. 2xx is success; 408, 429 and 5xx are retried with backoff (and `Retry-After
 
 ```sh
 swift build
-swift test          # runs on macOS, no simulator needed
+swift test --no-parallel   # runs on macOS, no simulator needed; serialized: the test targets share the global Telemetry client
 swiftlint           # optional, rules in .swiftlint.yml
 ```
 
