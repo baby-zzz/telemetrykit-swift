@@ -9,13 +9,14 @@ Instructions for coding agents (and humans) working on TelemetryKit for Swift.
 
 ## Code
 - Swift 6 language mode with strict concurrency; no new warnings.
-- No third-party dependencies. Foundation only; UIKit only behind `#if canImport(UIKit)`.
+- No third-party dependencies. Two products: `TelemetryKit` (core, `Sources/TelemetryKit`: Foundation only; UIKit only behind `#if canImport(UIKit)`) and the opt-in `TelemetryKitAutoInstrumentation` (`Sources/TelemetryKitAutoInstrumentation`: depends on `TelemetryKit` plus Apple frameworks only, UIKit/SwiftUI/MetricKit behind `canImport`/`os(iOS)` guards). The core must never import the companion, SwiftUI or MetricKit (a test enforces it); automatic instrumentation belongs in the companion.
+- The companion keeps its logic (tap ids, tap recognizer, view names, exit-reason mapping, signal marker) free of UIKit so it is tested on macOS; signal handlers do async-signal-safe work only; every call is safe (never throws or crashes into the app) and chains, never replaces, existing handlers.
 - Nothing app-specific in the library: endpoints, names, keys and limits are `TelemetryClient.Configuration`.
 - Privacy first: every free string is scrubbed (`TelemetryScrub`) before it is queued; keep the scrub failing closed.
 - The wire format is the Grafana Faro receiver's JSON (`FaroPayload`); keep it compatible with Alloy's `faro.receiver`.
 
 ## Checks
-- `swift build` and `swift test` must pass (Swift Testing).
+- `swift build` and `swift test` must pass (Swift Testing). The UIKit parts build and test with `xcodebuild -scheme telemetrykit-swift-Package -destination 'platform=iOS Simulator,name=<device>' test` (`generic/platform=iOS Simulator` for a build only).
 - `swiftlint lint` when SwiftLint is installed; fix code rather than adding inline suppressions.
 - CI: GitHub Actions (`.github/workflows/ci.yml`).
 

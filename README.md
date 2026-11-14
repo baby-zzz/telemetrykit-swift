@@ -2,13 +2,14 @@
 
 A minimal Swift client for the [Grafana Faro](https://grafana.com/oss/faro/) receiver protocol: it posts events, logs,
 exceptions and measurements as JSON to a Faro-compatible endpoint, such as the `faro.receiver` component of Grafana
-Alloy. There is no OpenTelemetry, no third-party dependency and no automatic instrumentation: your app decides what to
-record.
+Alloy. There is no OpenTelemetry and no third-party dependency. The core records only what your app calls; automatic
+UI instrumentation is a separate, opt-in product (see "Automatic instrumentation").
 
 This is an independent project and is not affiliated with, endorsed by or sponsored by Grafana Labs. "Grafana" and
 "Faro" are used only to describe the wire format and the receiver this library talks to.
 
 - iOS 17+ and macOS 14+, Swift 6 (strict concurrency), Foundation only (UIKit for the background task on iOS).
+- Two products: `TelemetryKit` (core) and the optional `TelemetryKitAutoInstrumentation`; see "Dependency footprint".
 - Batching, retry with backoff and `Retry-After`, an offline file for what could not be sent, sessions, throttled events.
 - Privacy by default: free strings are scrubbed before they are queued, a consent switch and a remote kill switch gate
   everything, and nothing is sent unless you configure an endpoint.
@@ -23,7 +24,11 @@ dependencies: [
     .package(url: "https://github.com/baby-zzz/telemetrykit-swift.git", from: "0.4.0"),
 ],
 targets: [
-    .target(name: "MyApp", dependencies: [.product(name: "TelemetryKit", package: "telemetrykit-swift")]),
+    .target(name: "MyApp", dependencies: [
+        .product(name: "TelemetryKit", package: "telemetrykit-swift"),
+        // optional, only when you want automatic instrumentation:
+        .product(name: "TelemetryKitAutoInstrumentation", package: "telemetrykit-swift"),
+    ]),
 ]
 ```
 <!-- x-release-please-end -->
@@ -109,6 +114,106 @@ are required and have none. See `TelemetryClient.Configuration` for the full lis
 
 `errorKind` turns an `Error` into a stable, low-cardinality string that is put in front of its message. The default is
 `domain#code`. Replace it if your errors carry a better kind; it must not include user info.
+
+## Automatic instrumentation (optional companion)
+
+`TelemetryKitAutoInstrumentation` is a separate product for apps that want lifecycle, crashes, exit reasons, screen views
+and taps without per-screen code. An app that does not add it gets none of it. Same feature set and event shapes as the
+Android companion (`telemetrykit-androidx`).
+
+```swift
+import TelemetryKit
+import TelemetryKitAutoInstrumentation
+
+Telemetry.start(configuration, storeURL: Telemetry.cachesFileURL("telemetry/pending.json"))
+TelemetryAutoInstrumentation.install()   // one call, after Telemetry.start; idempotent
+```
+
+Each feature is a `Bool` in `TelemetryAutoInstrumentation.Options`, all `true` by default:
+`install(.init(lifecycle: true, uncaughtExceptions: true, exitReasons: true, taps: true, screenViews: true, tapIds: .automatic))`.
+Everything goes through the core, so the build, consent and remote gates and the scrub apply; no call throws into the app.
+
+| Option | What it does |
+|---|---|
+| `lifecycle` | `didBecomeActive` / `didEnterBackground` call `Telemetry.applicationDidBecomeActive()` / `applicationDidEnterBackground()` (session start, flush and persist). Do not also call them yourself. |
+| `uncaughtExceptions` | `NSSetUncaughtExceptionHandler` and fatal signals, chained (below) |
+| `exitReasons` | MetricKit (iOS 14+): `MXCrashDiagnostic` / `MXHangDiagnostic` / CPU and disk-write exceptions become event `app_exit` with `reason` (`crash`, `hang`, `cpu_exception`, `disk_write_exception`) plus `exception_type` (`EXC_BAD_ACCESS`...) and `signal` (`SIGSEGV`...) when MetricKit gives them; `MXAppExitMetric` counts become one measurement `app_exit_counts` (`fg_normal`, `bg_memory_pressure`...; zeros left out). Never call stacks or the diagnostic JSON. Deduplicated per payload time range (kept in `UserDefaults`), as MetricKit redelivers past payloads. |
+| `screenViews` | `view_changed` and `meta.view.name` from `viewDidAppear` of the appearing view controller (a one-time, safe method exchange that always calls the original) |
+| `taps` | `click` events from touches seen at `UIApplication.sendEvent` (observed only, never consumed or altered) |
+
+### Uncaught exceptions and fatal signals
+
+- **Exceptions.** The handler records an exception item (`type` = the exception name, `value` = the core's error value with the
+  reason, scrubbed; no stack frames; context `where` = `uncaught`, `thread` = `main`/`background`, `fatal` = `true`), writes
+  the queue to the core's pending file synchronously with `TelemetryClient.persist()` (no network on the crashing thread; it
+  is sent on the next launch, so give `Telemetry.start` a `storeURL`), then calls the previous handler, always, even if
+  recording failed.
+- **Signals.** Swift runtime crashes (a failed force unwrap, an array index out of range) arrive as `SIGTRAP`/`SIGILL`.
+  `SIGABRT`, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGTRAP` and `SIGFPE` are caught with `sigaction`: the handler only does
+  async-signal-safe work, `write(2)` of a pre-built record (`TKM1 <signal>`) to a file descriptor opened at install
+  (`Caches/telemetrykit/crash-marker`, or `Options.signalMarkerURL`), then restores the previous handler and re-raises the
+  signal. A recursion guard covers a fault inside the handler, and a crash the exception handler already recorded writes no
+  marker. At the next launch `install` turns the marker into one exception item (`type` = the signal name, `where` =
+  `uncaught`, `fatal` = `true`) and deletes it; without a started client the marker waits. An alternate signal stack is
+  set on the installing thread when it has none, so stack overflows are seen.
+- **Coexistence with Crashlytics and other reporters.** Nothing is replaced: the exception handler and every signal
+  disposition that was installed before is called afterwards. Honest caveats: (1) the last installer is called first. If
+  a reporter installs *after* `install()` and does not chain, our marker is not written (the next launch's MetricKit
+  `app_exit` still counts the crash); install after your other reporters to see crashes first. (2) Reporters that catch
+  crashes as Mach exceptions (Crashlytics, PLCrashReporter) see a crash before any signal handler runs, and the process
+  may end without a signal reaching us; MetricKit's `app_exit` is then the signal that counts it. (3) Only one handler
+  per signal is active; a reporter that installs its own without saving the previous one cuts the chain, whatever the order.
+- Crashes and `app_exit` are independent signals of the same crash; count one of them, or both with that in mind.
+
+### Screen views
+
+`view_changed` from the appearing view controller's type name (`SettingsViewController`). Skipped: containers
+(`UINavigationController`, `UITabBarController`, `UISplitViewController`, `UIPageViewController`, alert and input
+controllers), controllers embedded in a non-container parent, system classes, and anything with a generic or private name.
+A `UIHostingController<ContentView>` is named `ContentView`; `UIHostingController<AnyView>` is skipped.
+
+SwiftUI apps call `TelemetryViews.changed("monitor")` for finer names (a constant from your own list, never data).
+**Precedence:** once your app has called `changed(_:)`, the automatic names stop; repeated calls with the same name record
+one event.
+
+### Taps
+
+No per-button code: the observer recognises a tap (one finger, began to ended, under 10 pt movement, under 0.5 s),
+hit-tests the view under it and sends `click` with:
+
+- `element_id`: the nearest `accessibilityIdentifier` on the hit view or its ancestors, through the id policy below ("" when
+  there is none, so gaps show up);
+- `element_tag`: `button`, `switch`, `cell`, `control` or `view` (nearest such view above the hit view; `view` when only an id was found);
+- `element_class`: the window kind, `main`, `sheet` (inside a presented controller) or `alert` (alert controller, or a window above the normal level).
+
+A tap with neither an id nor an interactive ancestor records nothing. **Never label text.**
+
+**SwiftUI.** SwiftUI's `accessibilityIdentifier` lives in its lazily built accessibility tree, not on a `UIView`, so the
+hit test cannot rely on it. The explicit path is `.telemetryTap("monitor-tile", element: .button)` (a non-interactive
+background view that is asked first; `id` is a `StaticString`, so a constant). UIKit views need nothing beyond their
+`accessibilityIdentifier`.
+
+`TapIds` decides what is sent as `element_id`:
+
+- `.automatic` (default): sent when it matches `^[A-Za-z][A-Za-z0-9_.:-]{0,63}$`, has no run of four or more digits, no `@`,
+  and passes the core scrub unchanged; otherwise `[masked]`.
+- `.allowList(literals: ["sign-in-button"], templates: ["monitor-tile-*"])`: a literal is sent as is, an id matching a
+  template (`*` = any text) as the template, everything else `[masked]`. Recommended when identifiers can embed user data.
+
+### Privacy rules of the companion
+
+Names and attribute values are constants, enumerations or ids that passed `TapIds`; free strings (exception reasons) go
+through the core's scrub. No stack frames, no diagnostic JSON, no label text, no URLs. Consent off, the remote flag off or a
+non-release build drop everything, exactly as for the core.
+
+### Dependency footprint
+
+| Product | Depends on | Platforms |
+|---|---|---|
+| `TelemetryKit` (core) | Foundation (and UIKit behind `#if canImport(UIKit)`, only for the background task) | iOS 17+, macOS 14+ |
+| `TelemetryKitAutoInstrumentation` | `TelemetryKit`, Foundation, UIKit, MetricKit (iOS only), SwiftUI (only for `.telemetryTap`). No third-party code. | iOS 17+; on macOS only the exception and signal handlers build, the UIKit features are compiled out |
+
+The core never imports SwiftUI, MetricKit or the companion (a test checks that).
 
 ## Privacy notes
 
