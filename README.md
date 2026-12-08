@@ -5,6 +5,8 @@ exceptions and measurements as JSON to a Faro-compatible endpoint, such as the `
 Alloy. There is no OpenTelemetry and no third-party dependency. The core records only what your app calls; automatic
 UI instrumentation is a separate, opt-in product (see "Automatic instrumentation").
 
+Made by [Baby Zzz's](https://babyzzz.app/open-source), whose iOS app sends its diagnostics through it.
+
 This is an independent project and is not affiliated with, endorsed by or sponsored by Grafana Labs. "Grafana" and
 "Faro" are used only to describe the wire format and the receiver this library talks to.
 
