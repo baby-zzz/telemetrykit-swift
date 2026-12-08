@@ -1,5 +1,8 @@
 # TelemetryKit for Swift
 
+[![Swift versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fbaby-zzz%2Ftelemetrykit-swift%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/baby-zzz/telemetrykit-swift)
+[![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fbaby-zzz%2Ftelemetrykit-swift%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/baby-zzz/telemetrykit-swift)
+
 A minimal Swift client for the [Grafana Faro](https://grafana.com/oss/faro/) receiver protocol: it posts events, logs,
 exceptions and measurements as JSON to a Faro-compatible endpoint, such as the `faro.receiver` component of Grafana
 Alloy. There is no OpenTelemetry and no third-party dependency. The core records only what your app calls; automatic
