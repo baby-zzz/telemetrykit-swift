@@ -131,7 +131,9 @@ struct LogicTests {
     }
 
     @Test func exitSignalsRespectTheCoreGates() {
-        let on = TestTelemetry(consent: true, remote: .enabled)
+        // .unknown records like .enabled but sends nothing: .enabled starts a flush at once, which can send and drop
+        // what this test reads back from the queue
+        let on = TestTelemetry(consent: true, remote: .unknown)
         ExitReasonReporter.record(.appExit(["reason": "hang"]))
         ExitReasonReporter.record(.counts(["fg_normal": 1]))
         #expect(on.count("app_exit\"") >= 1)
