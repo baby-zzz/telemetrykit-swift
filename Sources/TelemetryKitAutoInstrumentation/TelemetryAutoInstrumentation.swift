@@ -26,9 +26,11 @@ public enum TelemetryAutoInstrumentation {
         public var tapIds: TapIds = .automatic
         /// Where the fatal-signal marker is kept; nil = `Caches/telemetrykit/crash-marker`
         public var signalMarkerURL: URL?
+        /// Wireframe session replay capture (requires `TelemetryReplay.configure(...)` and user opt-in)
+        public var sessionReplay = false
 
         public init(lifecycle: Bool = true, uncaughtExceptions: Bool = true, exitReasons: Bool = true, taps: Bool = true, screenViews: Bool = true,
-                    tapIds: TapIds = .automatic, signalMarkerURL: URL? = nil) {
+                    tapIds: TapIds = .automatic, signalMarkerURL: URL? = nil, sessionReplay: Bool = false) {
             self.lifecycle = lifecycle
             self.uncaughtExceptions = uncaughtExceptions
             self.exitReasons = exitReasons
@@ -36,6 +38,7 @@ public enum TelemetryAutoInstrumentation {
             self.screenViews = screenViews
             self.tapIds = tapIds
             self.signalMarkerURL = signalMarkerURL
+            self.sessionReplay = sessionReplay
         }
     }
 
@@ -57,8 +60,13 @@ public enum TelemetryAutoInstrumentation {
         }
         #if canImport(UIKit)
         if options.lifecycle { Lifecycle.install() }
-        if options.screenViews { ViewObserver.install() }
-        if options.taps { TapObserver.install(ids: options.tapIds) }
+        if options.screenViews || options.sessionReplay {
+            ViewObserver.install(recordScreenViews: options.screenViews, sessionReplay: options.sessionReplay)
+        }
+        if options.taps || options.sessionReplay {
+            TapObserver.install(ids: options.tapIds, recordTaps: options.taps, sessionReplay: options.sessionReplay)
+        }
+        if options.sessionReplay { ReplayCaptureCoordinator.install() }
         #endif
         #if os(iOS) && canImport(MetricKit)
         if options.exitReasons { MetricKitBridge.install() }

@@ -173,6 +173,7 @@ public final class TelemetryClient: @unchecked Sendable {
     /// Both gates are open: items are being sent
     public var isOpen: Bool { state.withLock { $0.consent && $0.remote == .enabled } }
     public var currentSession: TelemetrySession? { state.withLock { $0.session } }
+    public var currentView: String? { state.withLock { $0.view } }
 
     /// The user's setting : off drops everything queued or stored, at once
     public func setConsent(_ consent: Bool) {

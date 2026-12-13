@@ -23,6 +23,12 @@ public enum Telemetry {
 
     /// The running client; nil before `start`, or when the build may not send
     public static var client: TelemetryClient? { current.withLock { $0.client } }
+    /// The configuration passed to `start` or `install`
+    public static var configuration: TelemetryClient.Configuration? { current.withLock { $0.configuration } }
+    /// Active Faro session identifier, if any
+    public static var currentSessionID: String? { client?.currentSession?.id }
+    /// Active screen view name, if any
+    public static var currentView: String? { client?.currentView }
 
     // MARK: - Set-up
 
@@ -144,10 +150,14 @@ public enum Telemetry {
         task.begin()
         Task {
             await client.flushAndPersist()
+            await TelemetryReplay.applicationDidEnterBackground()
             task.end()
         }
         #else
-        Task { await client.flushAndPersist() }
+        Task {
+            await client.flushAndPersist()
+            await TelemetryReplay.applicationDidEnterBackground()
+        }
         #endif
     }
 
@@ -157,6 +167,7 @@ public enum Telemetry {
     public static func applicationDidBecomeActive() {
         client?.touchSession()
         client?.foregrounded()
+        TelemetryReplay.applicationDidBecomeActive()
     }
 
     private static func timestamp() -> String {

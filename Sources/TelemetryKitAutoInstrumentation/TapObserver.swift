@@ -20,9 +20,18 @@ enum TapObserver {
     private static var installed = false
     private static var recognizer = TapRecognizer()
     static var ids: TapIds = .automatic
+    private static var recordTaps = true
+    private static var replayEnabled = false
 
-    static func install(ids: TapIds) {
+    static func install(ids: TapIds, recordTaps: Bool = true, sessionReplay: Bool = false) {
         self.ids = ids
+        if !installed {
+            self.recordTaps = recordTaps
+            replayEnabled = sessionReplay
+        } else {
+            self.recordTaps = self.recordTaps || recordTaps
+            replayEnabled = replayEnabled || sessionReplay
+        }
         guard !installed else { return }
         guard let original = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.sendEvent(_:))),
               let replacement = class_getInstanceMethod(UIApplication.self, #selector(UIApplication.tk_sendEvent(_:))) else { return }
@@ -43,6 +52,10 @@ enum TapObserver {
             }
             guard let window = touch.window else { continue }
             let point = touch.location(in: window)
+            if replayEnabled, phase == .ended {
+                ReplayCaptureCoordinator.handleTouchEnded(at: point)
+            }
+            guard recordTaps else { continue }
             guard let tap = recognizer.handle(id: ObjectIdentifier(touch).hashValue, phase: phase, x: Double(point.x), y: Double(point.y), time: touch.timestamp)
             else { continue }
             guard let target = target(in: window, at: CGPoint(x: tap.x, y: tap.y)) else { continue }

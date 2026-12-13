@@ -1,0 +1,97 @@
+import Foundation
+
+/// Configuration for `TelemetryReplay` and `ReplayClient`.
+public struct ReplayConfiguration: Sendable {
+    public var ingestURL: URL
+    public var optInKey: String = "session_replay_opt_in"
+    public var optInDefault: Bool = false
+    public var accessTokenProvider: @Sendable () -> String?
+    public var safeLabels: Set<String> = []
+    public var blockedIdentifiers: Set<String> = []
+    public var captureInterval: TimeInterval = 0.5
+    public var flushDelay: TimeInterval = 10
+    public var flushBytes: Int = 64 * 1024
+    public var maxBufferBytes: Int = 1024 * 1024
+
+    public init(ingestURL: URL, optInKey: String = "session_replay_opt_in", optInDefault: Bool = false,
+                accessTokenProvider: @escaping @Sendable () -> String?, safeLabels: Set<String> = [],
+                blockedIdentifiers: Set<String> = [], captureInterval: TimeInterval = 0.5,
+                flushDelay: TimeInterval = 10, flushBytes: Int = 64 * 1024, maxBufferBytes: Int = 1024 * 1024) {
+        self.ingestURL = ingestURL
+        self.optInKey = optInKey
+        self.optInDefault = optInDefault
+        self.accessTokenProvider = accessTokenProvider
+        self.safeLabels = safeLabels
+        self.blockedIdentifiers = blockedIdentifiers
+        self.captureInterval = captureInterval
+        self.flushDelay = flushDelay
+        self.flushBytes = flushBytes
+        self.maxBufferBytes = maxBufferBytes
+    }
+}
+
+/// App identity metadata sent in `POST /session`.
+public struct ReplayMetadata: Codable, Equatable, Sendable {
+    public var app: String
+    public var version: String
+    public var platform: String
+    public var environment: String
+
+    public init(app: String, version: String, platform: String, environment: String) {
+        self.app = app
+        self.version = version
+        self.platform = platform
+        self.environment = environment
+    }
+
+    init(configuration: TelemetryClient.Configuration) {
+        app = configuration.app.name
+        version = configuration.app.version
+        let configuredPlatform = configuration.sessionAttributes["platform"] ?? configuration.app.namespace
+        platform = configuredPlatform.isEmpty ? (configuration.browser.mobile ? "ios" : "macos") : configuredPlatform
+        environment = configuration.app.environment
+    }
+}
+
+/// HTTP response returned by `ReplayTransport`.
+public struct ReplayHTTPResponse: Equatable, Sendable {
+    public var status: Int
+    public var body: Data
+
+    public init(status: Int, body: Data = Data()) {
+        self.status = status
+        self.body = body
+    }
+}
+
+/// Transport for session replay handshake and gzipped chunk uploads (tests replace it).
+public protocol ReplayTransport: Sendable {
+    func post(_ body: Data, to url: URL, headers: [String: String]) async throws -> ReplayHTTPResponse
+}
+
+/// Ephemeral `URLSession` transport matching `URLSessionTelemetryTransport` isolation guarantees.
+public struct URLSessionReplayTransport: ReplayTransport {
+    public init() {}
+
+    let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 20
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    public func post(_ body: Data, to url: URL, headers: [String: String]) async throws -> ReplayHTTPResponse {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        for (field, value) in headers {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+        request.httpBody = body
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return ReplayHTTPResponse(status: http.statusCode, body: data)
+    }
+}

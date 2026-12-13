@@ -36,6 +36,11 @@ public enum TelemetryViews {
         }
         Telemetry.setView(name)
         if differs, name != nil { Telemetry.event("view_changed") }
+        #if canImport(UIKit)
+        if differs {
+            Task { @MainActor in ReplayCaptureCoordinator.scheduleCapture() }
+        }
+        #endif
     }
 
     static func reset() {

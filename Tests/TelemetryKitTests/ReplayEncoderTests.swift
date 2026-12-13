@@ -1,0 +1,467 @@
+import Foundation
+import Testing
+@testable import TelemetryKit
+
+struct ReplayEncoderTests {
+    // MARK: - Gzip (RFC 1952)
+
+    @Test func gzipRoundTripsEmptyShortLargeAndBinaryPayloads() throws {
+        let samples = [
+            Data(),
+            Data("hello world".utf8),
+            Data(String(repeating: "{\"type\":2,\"timestamp\":1765570000000},", count: 4000).utf8),
+            Data((0..<4096).map { UInt8(($0 * 73 + 19) & 0xff) }),
+        ]
+
+        for original in samples {
+            let compressed = try ReplayGzip.compress(original)
+            #expect(compressed.count >= 18)
+            #expect(compressed[0] == 0x1f)
+            #expect(compressed[1] == 0x8b)
+            #expect(compressed[2] == 0x08)
+
+            let expectedCRC = ReplayGzip.crc32(original)
+            let trailer = Array(compressed.suffix(8))
+            let actualCRC = UInt32(trailer[0]) | (UInt32(trailer[1]) << 8) | (UInt32(trailer[2]) << 16) | (UInt32(trailer[3]) << 24)
+            let actualSize = UInt32(trailer[4]) | (UInt32(trailer[5]) << 8) | (UInt32(trailer[6]) << 16) | (UInt32(trailer[7]) << 24)
+            #expect(actualCRC == expectedCRC)
+            #expect(actualSize == UInt32(truncatingIfNeeded: original.count))
+
+            let inflated = try ReplayGzip.decompress(compressed)
+            #expect(inflated == original)
+        }
+    }
+
+    @Test func gzipDecompressRejectsInvalidHeadersAndCorruptTrailers() throws {
+        let valid = try ReplayGzip.compress(Data("test payload".utf8))
+        #expect(throws: ReplayGzip.Error.invalidHeader) {
+            try ReplayGzip.decompress(Data("not gzip at all!!".utf8))
+        }
+        var badCRC = valid
+        badCRC[badCRC.count - 8] ^= 0xff
+        #expect(throws: ReplayGzip.Error.checksumMismatch) {
+            try ReplayGzip.decompress(badCRC)
+        }
+        var badSize = valid
+        badSize[badSize.count - 1] ^= 0x01
+        // Corrupting ISIZE or CRC: CRC is checked first, so ensure CRC still matches to test size mismatch if needed;
+        // corrupting the size byte triggers checksum or size mismatch.
+        #expect(throws: (any Error).self) {
+            try ReplayGzip.decompress(badSize)
+        }
+    }
+
+    // MARK: - Privacy masking and rrweb v2 structure
+
+    @Test func encodesValidRrwebV2MetaFullSnapshotAndPrivacyRules() throws {
+        let encoder = RrwebEncoder(safeLabels: ["Save", "Settings"], blockedIdentifiers: ["secret-panel"])
+        let snapshot = WireframeSnapshot(
+            timestampMs: 1_765_570_000_000,
+            viewportWidth: 390,
+            viewportHeight: 844,
+            screenName: "settings?token=abc",
+            roots: [
+                WireframeNode(
+                    id: 1,
+                    role: .container,
+                    rect: WireframeRect(left: 0, top: 0, width: 390, height: 844),
+                    zIndex: 0,
+                    children: [
+                        WireframeNode(
+                            id: 2,
+                            role: .text,
+                            rect: WireframeRect(left: 16, top: 60, width: 200, height: 24),
+                            zIndex: 1,
+                            label: "Jane Doe", // NOT in safeLabels: must fail closed and mask!
+                            maskedTextLength: 8
+                        ),
+                        WireframeNode(
+                            id: 3,
+                            role: .button,
+                            rect: WireframeRect(left: 16, top: 100, width: 120, height: 44),
+                            zIndex: 2,
+                            identifier: "save-btn-jane@example.com",
+                            label: "Save",
+                            state: [.selected]
+                        ),
+                        WireframeNode(
+                            id: 4,
+                            role: .input,
+                            rect: WireframeRect(left: 16, top: 160, width: 300, height: 44),
+                            zIndex: 3,
+                            identifier: "email-field",
+                            label: "user-secret-input-value",
+                            maskedTextLength: 16,
+                            state: [.focused]
+                        ),
+                        WireframeNode(
+                            id: 5,
+                            role: .video,
+                            rect: WireframeRect(left: 16, top: 220, width: 358, height: 200),
+                            zIndex: 4,
+                            identifier: "camera-stream",
+                            label: "Nursery Camera",
+                            maskedTextLength: 16,
+                            blocked: true,
+                            children: [
+                                WireframeNode(id: 6, role: .text, rect: WireframeRect(left: 20, top: 230, width: 80, height: 20), label: "Secret Child")
+                            ]
+                        ),
+                        WireframeNode(
+                            id: 7,
+                            role: .container,
+                            rect: WireframeRect(left: 16, top: 440, width: 200, height: 40),
+                            zIndex: 5,
+                            identifier: "secret-panel",
+                            label: "Save",
+                            children: [
+                                WireframeNode(id: 8, role: .text, rect: WireframeRect(left: 20, top: 445, width: 80, height: 20), label: "Settings")
+                            ]
+                        ),
+                    ]
+                )
+            ]
+        )
+
+        let meta = encoder.encodeMeta(timestampMs: snapshot.timestampMs, width: snapshot.viewportWidth,
+                                      height: snapshot.viewportHeight, screenName: snapshot.screenName)
+        let full = encoder.encodeFullSnapshot(snapshot)
+        let data = try RrwebEncoder.serialize([meta, full.event])
+        let jsonString = try #require(String(data: data, encoding: .utf8))
+
+        #expect(ReplayTripwire.isValidChunkJSON(jsonString))
+        #expect(!jsonString.contains("Jane Doe"))
+        #expect(!jsonString.contains("jane@example.com"))
+        #expect(!jsonString.contains("user-secret-input-value"))
+        #expect(!jsonString.contains("Nursery Camera"))
+        #expect(!jsonString.contains("Secret Child"))
+        #expect(!jsonString.contains("token=abc"))
+
+        let decoded = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        #expect(decoded.count == 2)
+        #expect(decoded[0]["type"] as? Int == 4)
+        let metaData = try #require(decoded[0]["data"] as? [String: Any])
+        #expect(metaData["width"] as? Int == 390)
+        #expect(metaData["height"] as? Int == 844)
+        #expect(metaData["href"] as? String == "app://settings?token=[REDACTED]")
+
+        #expect(decoded[1]["type"] as? Int == 2)
+        let fullData = try #require(decoded[1]["data"] as? [String: Any])
+        #expect((fullData["initialOffset"] as? [String: Int]) == ["top": 0, "left": 0])
+
+        let flatNodes = flattenElements(full.event)
+        // Non-safe label masked to bucketed 8 asterisks
+        #expect(jsonString.contains("\"textContent\":\"********\""))
+        // Safe label preserved
+        #expect(jsonString.contains("\"textContent\":\"Save\""))
+        // Input always emits fixed 6 asterisks
+        #expect(jsonString.contains("\"textContent\":\"******\""))
+        // Identifier scrubbed and exposed on both data-tk-id and title (without always-on ::after badge overlays)
+        #expect(!RrwebEncoder.stylesheet.contains("data-tk-id]::after"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-icon"))
+        let emailButton = try #require(flatNodes.first { $0.attributes?["data-tk-id"] == TelemetryScrub.emailRedacted })
+        #expect(emailButton.attributes?["title"] == TelemetryScrub.emailRedacted)
+        // Blocked media node has rr_width / rr_height and zero children
+        let cameraNode = try #require(flatNodes.first { $0.attributes?["data-tk-id"] == "camera-stream" })
+        #expect(cameraNode.attributes?["rr_width"] == "358px")
+        #expect(cameraNode.attributes?["rr_height"] == "200px")
+        #expect(cameraNode.childNodes?.isEmpty == true)
+        // blockedIdentifiers blocks node & drops children
+        let secretPanel = try #require(flatNodes.first { $0.attributes?["data-tk-id"] == "secret-panel" })
+        #expect(secretPanel.attributes?["rr_width"] == "200px")
+        #expect(secretPanel.childNodes?.isEmpty == true)
+    }
+
+    @Test func encodesNonBlockedIconsAndMatchesWhitespaceNormalizedSafeLabels() throws {
+        let encoder = RrwebEncoder(safeLabels: ["Privacy & Security"])
+        let snapshot = WireframeSnapshot(
+            timestampMs: 1_500,
+            viewportWidth: 390,
+            viewportHeight: 844,
+            roots: [
+                WireframeNode(
+                    id: 1,
+                    role: .icon,
+                    rect: WireframeRect(left: 16, top: 64, width: 24, height: 24),
+                    zIndex: 1,
+                    identifier: "nav-icon",
+                    icon: "wifi"
+                ),
+                WireframeNode(
+                    id: 2,
+                    role: .text,
+                    rect: WireframeRect(left: 60, top: 64, width: 200, height: 24),
+                    zIndex: 2,
+                    label: "Privacy  &\n  Security"
+                ),
+                WireframeNode(
+                    id: 3,
+                    role: .icon,
+                    rect: WireframeRect(left: 48, top: 64, width: 24, height: 24),
+                    zIndex: 3,
+                    identifier: "bad-icon-val",
+                    icon: "Secret@Email.com"
+                ),
+                WireframeNode(
+                    id: 4,
+                    role: .icon,
+                    rect: WireframeRect(left: 80, top: 64, width: 24, height: 24),
+                    zIndex: 4,
+                    identifier: "blocked-icon",
+                    blocked: true,
+                    icon: "camera"
+                ),
+            ]
+        )
+
+        #expect(RrwebEncoder.stylesheet.contains(".tk-icon.tk-has-icon::before{display:none;}"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-icon::before{"))
+
+        let full = encoder.encodeFullSnapshot(snapshot)
+        let elements = flattenElements(full.event)
+        let icon = try #require(elements.first { $0.attributes?["data-tk-id"] == "nav-icon" })
+        let iconClasses = (icon.attributes?["class"] ?? "").split(separator: " ")
+        #expect(iconClasses.contains("tk-icon"))
+        #expect(!iconClasses.contains("tk-blocked"))
+        #expect(icon.attributes?["rr_width"] == nil)
+        #expect(icon.attributes?["title"] == "nav-icon")
+        #expect(icon.attributes?["data-tk-icon"] == "wifi")
+        #expect(flattenTextNodes(full.event).contains("Privacy  &\n  Security"))
+
+        let invalidIcon = try #require(elements.first { $0.attributes?["data-tk-id"] == "bad-icon-val" })
+        #expect(invalidIcon.attributes?["data-tk-icon"] == nil)
+
+        let blockedIcon = try #require(elements.first { $0.attributes?["data-tk-id"] == "blocked-icon" })
+        #expect(blockedIcon.attributes?["data-tk-icon"] == nil)
+
+        // Fingerprint distinguishes different icons
+        let baseFp = WireframeFingerprint(WireframeSnapshot(
+            timestampMs: 1, viewportWidth: 390, viewportHeight: 844,
+            roots: [WireframeNode(id: 1, role: .icon, rect: .zero, icon: "wifi")]
+        ))
+        let otherFp = WireframeFingerprint(WireframeSnapshot(
+            timestampMs: 1, viewportWidth: 390, viewportHeight: 844,
+            roots: [WireframeNode(id: 1, role: .icon, rect: .zero, icon: "camera")]
+        ))
+        #expect(baseFp != otherFp)
+    }
+
+    @Test func bucketedTextMaskingHidesExactLengths() throws {
+        #expect(WireframeNode.bucketLength(0) == 0)
+        #expect(WireframeNode.bucketLength(1) == 4)
+        #expect(WireframeNode.bucketLength(4) == 4)
+        #expect(WireframeNode.bucketLength(5) == 8)
+        #expect(WireframeNode.bucketLength(8) == 8)
+        #expect(WireframeNode.bucketLength(9) == 16)
+        #expect(WireframeNode.bucketLength(120) == 16)
+
+        let encoder = RrwebEncoder(safeLabels: [])
+        let snapshot = WireframeSnapshot(
+            timestampMs: 1000,
+            viewportWidth: 320,
+            viewportHeight: 640,
+            roots: [
+                WireframeNode(id: 1, role: .text, rect: WireframeRect(left: 0, top: 0, width: 100, height: 20), maskedTextLength: 2),
+                WireframeNode(id: 2, role: .text, rect: WireframeRect(left: 0, top: 30, width: 100, height: 20), label: "123456"),
+                WireframeNode(id: 3, role: .text, rect: WireframeRect(left: 0, top: 60, width: 100, height: 20), label: "longer personal message here"),
+            ]
+        )
+        let full = encoder.encodeFullSnapshot(snapshot)
+        let textContents = flattenTextNodes(full.event)
+        #expect(textContents == ["****", "********", "****************"])
+    }
+
+    @Test func touchEventsResolveUniqueNodeIDsAndFallbackToBody() {
+        let encoder = RrwebEncoder()
+        let snapshot = WireframeSnapshot(
+            timestampMs: 1000,
+            viewportWidth: 390,
+            viewportHeight: 844,
+            roots: [
+                WireframeNode(
+                    id: 1,
+                    role: .container,
+                    rect: WireframeRect(left: 0, top: 0, width: 390, height: 844),
+                    zIndex: 0,
+                    children: [
+                        WireframeNode(id: 1, role: .button, rect: WireframeRect(left: 20, top: 20, width: 100, height: 40), zIndex: 1),
+                        WireframeNode(id: 2, role: .button, rect: WireframeRect(left: 20, top: 80, width: 100, height: 40), zIndex: 2),
+                    ]
+                )
+            ]
+        )
+        let full = encoder.encodeFullSnapshot(snapshot)
+        let allIDs = collectAllIDs(full.event)
+        #expect(Set(allIDs).count == allIDs.count) // zero ID collisions even when WireframeNode IDs match skeleton IDs
+
+        let hitEvents = encoder.encodeTouch(WireframeTouch(timestampMs: 1200, x: 50, y: 100, targetNodeID: 2),
+                                            nodeIDMap: full.nodeIDMap, fallbackNodeID: full.bodyNodeID)
+        #expect(hitEvents.count == 3)
+        if case let .mouseInteraction(source, type, id, x, y, pointerType) = hitEvents[0].data {
+            #expect(source == 2 && type == 7 && id == full.nodeIDMap[2] && x == 50 && y == 100 && pointerType == 2)
+        } else {
+            Issue.record("expected TouchStart mouseInteraction")
+        }
+        if case let .mouseInteraction(_, type, id, _, _, _) = hitEvents[1].data {
+            #expect(type == 2 && id == full.nodeIDMap[2])
+        } else {
+            Issue.record("expected Click mouseInteraction")
+        }
+
+        let missedEvents = encoder.encodeTouch(WireframeTouch(timestampMs: 1250, x: 300, y: 700, targetNodeID: nil),
+                                               nodeIDMap: full.nodeIDMap, fallbackNodeID: full.bodyNodeID)
+        if case let .mouseInteraction(_, _, id, _, _, _) = missedEvents[0].data {
+            #expect(id == full.bodyNodeID)
+        } else {
+            Issue.record("expected fallback bodyNodeID")
+        }
+    }
+
+    @Test func tripwireRejectsTokensMediaAndCustomPluginEvents() {
+        let valid = "[{\"type\":4,\"timestamp\":1,\"data\":{\"href\":\"app://home\",\"width\":390,\"height\":844}}]"
+        #expect(ReplayTripwire.isValidChunkJSON(valid))
+        let jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLTEifQ.signature"
+        #expect(ReplayTripwire.containsForbiddenContent(jwt))
+        #expect(!ReplayTripwire.isValidChunkJSON("[{\"type\":3,\"timestamp\":1,\"data\":{\"t\":\"\(jwt)\"}}]"))
+        #expect(!ReplayTripwire.isValidChunkJSON("[{\"type\":3,\"timestamp\":1,\"data\":{\"src\":\"data:image/png;base64,AAAA\"}}]"))
+        #expect(!ReplayTripwire.isValidChunkJSON("[{\"type\":3,\"timestamp\":1,\"data\":{\"src\":\"data:video/mp4;base64,AAAA\"}}]"))
+        #expect(!ReplayTripwire.isValidChunkJSON("[{\"type\":3,\"timestamp\":1,\"data\":{\"src\":\"data:audio/wav;base64,AAAA\"}}]"))
+        #expect(!ReplayTripwire.isValidChunkJSON("[{\"type\":5,\"timestamp\":1,\"data\":{}}]"))
+        #expect(!ReplayTripwire.isValidChunkJSON("[{\"type\":6,\"timestamp\":1,\"data\":{}}]"))
+        #expect(!ReplayTripwire.isValidChunkJSON("{}"))
+    }
+
+    @Test func encodesStylesHeadingsTransparentContainersAndSanitizesCSS() throws {
+        let encoder = RrwebEncoder(safeLabels: ["Title", "Action"])
+        let headingStyle = WireframeStyle(
+            backgroundColor: "#ffffff",
+            borderColor: "#cbd5e1",
+            borderWidth: 1,
+            cornerRadius: 12,
+            textColor: "#0f172a",
+            fontSize: 18,
+            fontWeight: 700,
+            textAlign: "left",
+            isHeading: true
+        )
+        let unsafeStyle = WireframeStyle(
+            backgroundColor: "red;background:url(data:image/png;base64,AAAA)",
+            borderColor: "expression(alert(1))",
+            textColor: "rgba(30, 41, 59, 0.85)",
+            textAlign: "right;position:absolute"
+        )
+        let snapshot = WireframeSnapshot(
+            timestampMs: 2000,
+            viewportWidth: 390,
+            viewportHeight: 844,
+            roots: [
+                WireframeNode(id: 1, role: .container, rect: WireframeRect(left: 0, top: 0, width: 390, height: 844), zIndex: 0),
+                WireframeNode(id: 2, role: .text, rect: WireframeRect(left: 16, top: 20, width: 200, height: 28),
+                              zIndex: 1, label: "Title", style: headingStyle),
+                WireframeNode(id: 3, role: .button, rect: WireframeRect(left: 16, top: 60, width: 120, height: 40),
+                              zIndex: 2, label: "Action", style: unsafeStyle),
+                WireframeNode(id: 4, role: .switch, rect: WireframeRect(left: 16, top: 120, width: 51, height: 31),
+                              zIndex: 3, state: [.checked]),
+            ]
+        )
+
+        #expect(RrwebEncoder.stylesheet.contains(".tk-container{background:transparent;border:none;}"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-switch::before"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-switch.tk-checked::before"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-checkbox.tk-checked::before"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-radio.tk-checked::before"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-tab.tk-selected"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-heading"))
+
+        let encoded = encoder.encodeFullSnapshot(snapshot)
+        let jsonString = try #require(String(data: try RrwebEncoder.serialize([encoded.event]), encoding: .utf8))
+        #expect(ReplayTripwire.isValidChunkJSON(jsonString))
+
+        let elements = flattenElements(encoded.event)
+        let body = try #require(elements.first { $0.tagName == "body" })
+        #expect(body.attributes?["style"]?.contains("background:#f1f5f9;") == true)
+
+        let heading = try #require(elements.first { $0.attributes?["class"]?.contains("tk-heading") == true })
+        let headingCSS = try #require(heading.attributes?["style"])
+        #expect(headingCSS.contains("background:#ffffff"))
+        #expect(headingCSS.contains("border:1px solid #cbd5e1"))
+        #expect(headingCSS.contains("border-radius:12px"))
+        #expect(headingCSS.contains("color:#0f172a"))
+        #expect(headingCSS.contains("font-size:18px"))
+        #expect(headingCSS.contains("font-weight:700"))
+        #expect(headingCSS.contains("text-align:left;justify-content:flex-start"))
+
+        let button = try #require(elements.first { $0.attributes?["class"]?.contains("tk-button") == true })
+        let buttonCSS = try #require(button.attributes?["style"])
+        #expect(buttonCSS.contains("color:rgba(30, 41, 59, 0.85)"))
+        #expect(!buttonCSS.contains("data:image"))
+        #expect(!buttonCSS.contains("expression("))
+        #expect(!buttonCSS.contains("text-align:right;position:absolute"))
+    }
+
+    @Test func fingerprintTracksMaterialStyleChangesAndIgnoresSubHalfPointJitter() {
+        let baseNode = WireframeNode(
+            id: 1,
+            role: .text,
+            rect: WireframeRect(left: 10, top: 20, width: 100, height: 30),
+            label: "Save",
+            style: WireframeStyle(backgroundColor: "#ffffff", cornerRadius: 8.1, fontSize: 14.0, isHeading: false)
+        )
+        let jitteredNode = WireframeNode(
+            id: 1,
+            role: .text,
+            rect: WireframeRect(left: 10, top: 20, width: 100, height: 30),
+            label: "Save",
+            style: WireframeStyle(backgroundColor: "#ffffff", cornerRadius: 8.2, fontSize: 14.1, isHeading: false)
+        )
+        let recoloredNode = WireframeNode(
+            id: 1,
+            role: .text,
+            rect: WireframeRect(left: 10, top: 20, width: 100, height: 30),
+            label: "Save",
+            style: WireframeStyle(backgroundColor: "#2563eb", cornerRadius: 8.1, fontSize: 14.0, isHeading: true)
+        )
+
+        let fpBase = WireframeFingerprint(WireframeSnapshot(timestampMs: 1, viewportWidth: 390, viewportHeight: 844, roots: [baseNode]))
+        let fpJitter = WireframeFingerprint(WireframeSnapshot(timestampMs: 2, viewportWidth: 390, viewportHeight: 844, roots: [jitteredNode]))
+        let fpRecolored = WireframeFingerprint(WireframeSnapshot(timestampMs: 3, viewportWidth: 390, viewportHeight: 844, roots: [recoloredNode]))
+
+        #expect(fpBase == fpJitter)
+        #expect(fpBase != fpRecolored)
+    }
+
+    // MARK: - Helpers
+
+    private func flattenElements(_ event: RrwebEvent) -> [RrwebNode] {
+        guard case let .fullSnapshot(root, _) = event.data else { return [] }
+        var out: [RrwebNode] = []
+        func walk(_ node: RrwebNode) {
+            if node.type == 2 { out.append(node) }
+            for child in node.childNodes ?? [] { walk(child) }
+        }
+        walk(root)
+        return out
+    }
+
+    private func flattenTextNodes(_ event: RrwebEvent) -> [String] {
+        guard case let .fullSnapshot(root, _) = event.data else { return [] }
+        var out: [String] = []
+        func walk(_ node: RrwebNode) {
+            if node.type == 3, let text = node.textContent { out.append(text) }
+            for child in node.childNodes ?? [] { walk(child) }
+        }
+        walk(root)
+        return out
+    }
+
+    private func collectAllIDs(_ event: RrwebEvent) -> [Int] {
+        guard case let .fullSnapshot(root, _) = event.data else { return [] }
+        var out: [Int] = []
+        func walk(_ node: RrwebNode) {
+            out.append(node.id)
+            for child in node.childNodes ?? [] { walk(child) }
+        }
+        walk(root)
+        return out
+    }
+}

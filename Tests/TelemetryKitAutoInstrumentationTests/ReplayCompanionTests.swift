@@ -1,0 +1,628 @@
+import Foundation
+import Testing
+import TelemetryKit
+#if canImport(UIKit)
+import UIKit
+#endif
+#if canImport(UIKit) && canImport(SwiftUI)
+import SwiftUI
+#endif
+@testable import TelemetryKitAutoInstrumentation
+
+@Suite(.serialized)
+struct ReplayCompanionTests {
+    // MARK: - Platform-free companion logic (runs on macOS & iOS)
+
+    @Test func autoInstrumentationSessionReplayDefaultsOff() {
+        let defaults = TelemetryAutoInstrumentation.Options()
+        #expect(!defaults.sessionReplay)
+    }
+
+    @Test func markerTreeNestsChildrenAndBlocksDescendantMarkers() {
+        var nextID = 10
+        let entries = [
+            ReplayMarkerEntry(markerID: 1, role: .container, rect: WireframeRect(left: 0, top: 0, width: 300, height: 500),
+                              identifier: "screen", blocked: false, zIndex: 0),
+            ReplayMarkerEntry(markerID: 2, role: .button, rect: WireframeRect(left: 20, top: 40, width: 120, height: 44),
+                              identifier: "play-btn", blocked: false, zIndex: 1),
+            ReplayMarkerEntry(markerID: 3, role: .video, rect: WireframeRect(left: 10, top: 100, width: 280, height: 180),
+                              identifier: "camera-feed", blocked: true, zIndex: 2),
+            ReplayMarkerEntry(markerID: 4, role: .text, rect: WireframeRect(left: 20, top: 120, width: 100, height: 20),
+                              identifier: "secret-overlay", blocked: false, zIndex: 1),
+            ReplayMarkerEntry(markerID: 5, role: .container, rect: .zero, identifier: "invisible", blocked: false, zIndex: 3),
+        ]
+
+        let roots = ReplayMarkerTree.buildNodes(from: entries, nextID: &nextID)
+        #expect(roots.count == 1)
+        #expect(roots[0].identifier == "screen")
+        #expect(roots[0].children.count == 2) // play-btn and camera-feed; secret-overlay dropped inside blocked camera-feed; invisible dropped
+        #expect(roots[0].children[0].identifier == "play-btn")
+        #expect(roots[0].children[1].identifier == "camera-feed")
+        #expect(roots[0].children[1].blocked)
+        #expect(roots[0].children[1].children.isEmpty)
+    }
+
+    @Test func markerTreeEnrichesMatchingUIKitControlsWithoutDuplicating() {
+        var nextID = 100
+        let uiKitChildren = [
+            WireframeNode(id: 1, role: .input, rect: WireframeRect(left: 20, top: 50, width: 260, height: 40), zIndex: 1),
+        ]
+        let markers = [
+            ReplayMarkerEntry(markerID: 10, role: .input, rect: WireframeRect(left: 20, top: 50, width: 260, height: 40),
+                              identifier: "email-input", blocked: false, zIndex: 0),
+            ReplayMarkerEntry(markerID: 11, role: .button, rect: WireframeRect(left: 20, top: 110, width: 260, height: 44),
+                              identifier: "submit-btn", blocked: false, zIndex: 1),
+        ]
+        let merged = ReplayMarkerTree.merge(uiKitChildren: uiKitChildren, markers: markers, nextID: &nextID)
+        #expect(merged.count == 2)
+        #expect(merged[0].role == .input && merged[0].identifier == "email-input")
+        #expect(merged[1].role == .button && merged[1].identifier == "submit-btn")
+    }
+
+    @Test func throttlerCoalescesBurstsAndHasNoIdleWork() {
+        var throttler = ReplayCaptureThrottler()
+        #expect(throttler.requestCapture(now: 10.0, interval: 0.5) == .nextTurn)
+        #expect(throttler.requestCapture(now: 10.1, interval: 0.5) == .ignore) // already pending
+        throttler.didCapture(at: 10.0)
+
+        // Within 0.5 s interval: schedules trailing delay
+        #expect(throttler.requestCapture(now: 10.25, interval: 0.5) == .afterDelay(0.25))
+        #expect(throttler.requestCapture(now: 10.30, interval: 0.5) == .ignore)
+        throttler.didCapture(at: 10.5)
+
+        // Past interval: captures next turn immediately
+        #expect(throttler.requestCapture(now: 11.2, interval: 0.5) == .nextTurn)
+        throttler.cancelPending()
+        #expect(!throttler.pending)
+    }
+
+    // MARK: - UIKit + SwiftUI capture tests
+
+    #if canImport(UIKit)
+    @MainActor
+    @Test func wireframeCaptureMapsRolesStatesAndRespectsPrivacy() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        let root = UIView(frame: window.bounds)
+        window.rootViewController?.view.addSubview(root)
+
+        let safeLabel = UILabel(frame: CGRect(x: 16, y: 40, width: 200, height: 24))
+        safeLabel.text = "Monitor"
+
+        let privateLabel = UILabel(frame: CGRect(x: 16, y: 72, width: 200, height: 24))
+        privateLabel.text = "Jane's Nursery"
+
+        let textField = UITextField(frame: CGRect(x: 16, y: 110, width: 300, height: 44))
+        textField.accessibilityIdentifier = "name-input-jane@example.com"
+        textField.text = "super secret field value"
+        textField.placeholder = "secret placeholder"
+
+        let textView = UITextView(frame: CGRect(x: 16, y: 164, width: 300, height: 80))
+        textView.text = "private notes"
+
+        let toggle = UISwitch(frame: CGRect(x: 16, y: 260, width: 51, height: 31))
+        toggle.isOn = true
+        toggle.isEnabled = false
+
+        let button = UIButton(frame: CGRect(x: 16, y: 310, width: 140, height: 44))
+        button.accessibilityIdentifier = "save-button"
+        button.setTitle("Save", for: .normal)
+        button.isSelected = true
+
+        let imageView = UIImageView(frame: CGRect(x: 16, y: 370, width: 100, height: 100))
+        imageView.accessibilityIdentifier = "avatar"
+
+        let metalView = UIView(frame: CGRect(x: 16, y: 480, width: 200, height: 120))
+        metalView.layer.addSublayer(CAMetalLayer())
+
+        let customBlocked = UIView(frame: CGRect(x: 16, y: 610, width: 200, height: 50))
+        customBlocked.accessibilityIdentifier = "blocked-box"
+        let childInBlocked = UILabel(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
+        childInBlocked.text = "Hidden"
+        customBlocked.addSubview(childInBlocked)
+
+        let hiddenLabel = UILabel(frame: CGRect(x: 16, y: 680, width: 100, height: 20))
+        hiddenLabel.text = "Should Not Appear"
+        hiddenLabel.isHidden = true
+
+        [safeLabel, privateLabel, textField, textView, toggle, button, imageView, metalView, customBlocked, hiddenLabel].forEach(root.addSubview)
+
+        let snapshot = try #require(WireframeCapture.capture(
+            windows: [window],
+            safeLabels: ["Monitor", "Save"],
+            blockedIdentifiers: ["blocked-box"],
+            screenName: "monitor",
+            timestampMs: 1234
+        ))
+        let nodes = flattenNodes(snapshot.roots)
+
+        let capturedSafe = nodes.first { $0.role == .text && $0.label == "Monitor" }
+        #expect(capturedSafe != nil)
+
+        let capturedPrivate = nodes.first { $0.role == .text && $0.rect.top == 72 }
+        #expect(capturedPrivate?.label == nil)
+        #expect(capturedPrivate?.maskedTextLength == 16)
+
+        let capturedInputs = nodes.filter { $0.role == .input }
+        try #require(capturedInputs.count == 2)
+        #expect(capturedInputs.allSatisfy { $0.label == nil && $0.maskedTextLength == 0 && $0.children.isEmpty })
+        #expect(capturedInputs[0].identifier == TelemetryScrub.emailRedacted)
+
+        let capturedSwitch = nodes.first { $0.role == .switch }
+        #expect(capturedSwitch?.state == Set<NodeState>([.checked, .disabled]))
+
+        let capturedButton = nodes.first { $0.role == .button && $0.identifier == "save-button" }
+        #expect(capturedButton?.label == "Save")
+        #expect(capturedButton?.state.contains(.selected) == true)
+
+        let capturedImage = nodes.first { $0.role == .image && $0.identifier == "avatar" }
+        #expect(capturedImage?.blocked == true && capturedImage?.children.isEmpty == true)
+
+        let capturedMetal = nodes.first { $0.role == .video && $0.rect.top == 480 }
+        #expect(capturedMetal?.blocked == true && capturedMetal?.children.isEmpty == true)
+
+        let capturedBlocked = nodes.first { $0.identifier == "blocked-box" }
+        #expect(capturedBlocked?.blocked == true && capturedBlocked?.children.isEmpty == true)
+
+        #expect(!nodes.contains { $0.rect.top == 680 })
+    }
+
+    @MainActor
+    @Test func wireframeCaptureExtractsVisualStylesAndPrunesUnstyledLayoutContainers() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+
+        // Pure unstyled wrapper around multiple controls -> must be pruned and children hoisted
+        let wrapper = UIView(frame: CGRect(x: 16, y: 40, width: 358, height: 220))
+        window.rootViewController?.view.addSubview(wrapper)
+
+        let card = UIView(frame: CGRect(x: 0, y: 0, width: 358, height: 120))
+        card.backgroundColor = UIColor(red: 1, green: 1, blue: 1, alpha: 1)
+        card.layer.cornerRadius = 12
+        card.layer.borderWidth = 1.5
+        card.layer.borderColor = UIColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1).cgColor
+
+        let heading = UILabel(frame: CGRect(x: 12, y: 12, width: 200, height: 24))
+        heading.text = "Header"
+        heading.font = .systemFont(ofSize: 18, weight: .bold)
+        heading.textColor = UIColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1)
+        heading.textAlignment = .center
+        heading.accessibilityTraits.insert(.header)
+        card.addSubview(heading)
+
+        let bodyLabel = UILabel(frame: CGRect(x: 12, y: 44, width: 200, height: 20))
+        bodyLabel.text = "Details"
+        bodyLabel.textAlignment = .right
+        card.addSubview(bodyLabel)
+
+        let secondChild = UIButton(frame: CGRect(x: 0, y: 140, width: 140, height: 44))
+        secondChild.setTitle("Continue", for: .normal)
+        secondChild.backgroundColor = UIColor(red: 0.15, green: 0.39, blue: 0.92, alpha: 1)
+        secondChild.layer.cornerRadius = 8
+
+        wrapper.addSubview(card)
+        wrapper.addSubview(secondChild)
+
+        let snapshot = try #require(WireframeCapture.capture(
+            windows: [window],
+            safeLabels: ["Header", "Continue"],
+            timestampMs: 5000
+        ))
+        let nodes = flattenNodes(snapshot.roots)
+
+        // Unstyled layout wrapper (`358x220` at y=40 with 2 children) is pruned; styled `card` and `secondChild` remain
+        #expect(!nodes.contains { $0.role == .container && $0.rect.height == 220 })
+
+        let capturedCard = try #require(nodes.first { $0.role == .container && $0.rect.height == 120 })
+        #expect(capturedCard.style?.backgroundColor == "#ffffff")
+        #expect(capturedCard.style?.cornerRadius == 12)
+        #expect(capturedCard.style?.borderWidth == 1.5)
+        #expect(capturedCard.style?.borderColor == "#3366cc")
+
+        let capturedHeading = try #require(nodes.first { $0.role == .text && $0.label == "Header" })
+        #expect(capturedHeading.style?.isHeading == true)
+        #expect(capturedHeading.style?.fontSize == 18)
+        #expect(capturedHeading.style?.fontWeight == 700)
+        #expect(capturedHeading.style?.textAlign == "center")
+        #expect(capturedHeading.style?.textColor == "#1a1a1a")
+
+        let capturedBody = try #require(nodes.first { $0.role == .text && $0.rect.height == 20 })
+        #expect(capturedBody.label == nil) // not in safeLabels
+        #expect(capturedBody.style?.textAlign == "right")
+
+        let capturedButton = try #require(nodes.first { $0.role == .button && $0.label == "Continue" })
+        #expect(capturedButton.style?.backgroundColor == "#2663eb")
+        #expect(capturedButton.style?.cornerRadius == 8)
+    }
+
+    @MainActor
+    @Test func swiftUIMarkerViewRegistersAndMergesWithWindowCapture() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        window.isHidden = false
+        let marker = ReplayMarkerView(frame: CGRect(x: 24, y: 120, width: 200, height: 48))
+        marker.role = .video
+        marker.identifier = "swiftui-cam"
+        marker.blocked = true
+        window.addSubview(marker)
+        defer { marker.removeFromSuperview() }
+
+        let snapshot = try #require(WireframeCapture.capture(windows: [window], timestampMs: 1000))
+        let nodes = flattenNodes(snapshot.roots)
+        let cam = nodes.first { $0.identifier == "swiftui-cam" }
+        #expect(cam?.role == .video)
+        #expect(cam?.blocked == true)
+        #expect(cam?.rect == WireframeRect(left: 24, top: 120, width: 200, height: 48))
+
+        #if canImport(SwiftUI)
+        struct SampleView: View {
+            var body: some View {
+                VStack(spacing: 8) {
+                    Text("Camera").telemetryReplay(.video, id: "hosted-cam", blocked: true)
+                    Text("Action").telemetryReplay(.button, id: "hosted-btn")
+                }
+                .frame(width: 240, height: 160)
+                .telemetryReplay(.container, id: "hosted-root")
+            }
+        }
+        let host = UIHostingController(rootView: SampleView())
+        let hostWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        hostWindow.rootViewController = host
+        hostWindow.makeKeyAndVisible()
+        host.view.frame = hostWindow.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let hostedSnapshot = try #require(WireframeCapture.capture(windows: [hostWindow], timestampMs: 1100))
+        let hostedNodes = flattenNodes(hostedSnapshot.roots)
+        let rootNode = try #require(hostedNodes.first { $0.identifier == "hosted-root" && $0.role == .container })
+        let camNode = try #require(hostedNodes.first { $0.identifier == "hosted-cam" && $0.role == .video && $0.blocked })
+        let btnNode = try #require(hostedNodes.first { $0.identifier == "hosted-btn" && $0.role == .button && !$0.blocked })
+        #expect(camNode.zIndex > rootNode.zIndex)
+        #expect(btnNode.zIndex > rootNode.zIndex)
+        #endif
+    }
+
+    @MainActor
+    @Test func chromeBarBackgroundSpinnerIconsTitleAndTabBarAreNotMisclassified() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        let barBackground = _UIBarBackground(frame: CGRect(x: 0, y: 0, width: 390, height: 113))
+        let navImageView = UIImageView(frame: CGRect(x: 0, y: 0, width: 390, height: 113))
+        navImageView.backgroundColor = UIColor(red: 46.0 / 255.0, green: 6.0 / 255.0, blue: 61.0 / 255.0, alpha: 1.0)
+        barBackground.addSubview(navImageView)
+
+        let titleControl = _UINavigationBarTitleControl(frame: CGRect(x: 120, y: 70, width: 150, height: 21))
+        let titleLabel = UILabel(frame: CGRect(x: 0, y: 0, width: 150, height: 21))
+        titleLabel.text = "Settings"
+        titleLabel.accessibilityTraits = [.header]
+        titleControl.addSubview(titleLabel)
+
+        let spinner = UIActivityIndicatorView(style: .large)
+        spinner.frame = CGRect(x: 176, y: 478, width: 37, height: 37)
+        spinner.startAnimating()
+        let spinnerInternalImage = UIImageView(frame: CGRect(x: 0, y: 0, width: 37, height: 37))
+        spinner.addSubview(spinnerInternalImage)
+
+        let tinyIcon = UIImageView(frame: CGRect(x: 20, y: 200, width: 24, height: 24))
+        let zeroInheritedWrapper = UIView(frame: CGRect(x: 0, y: 59, width: 0, height: 0))
+        let barButtonItem = UIImageView(frame: CGRect(x: 330, y: 4, width: 30, height: 30))
+        barButtonItem.accessibilityIdentifier = "profile-avatar"
+        zeroInheritedWrapper.addSubview(barButtonItem)
+
+        let tabBar = UITabBar(frame: CGRect(x: 0, y: 761, width: 390, height: 83))
+        let platter = UIView(frame: CGRect(x: 101, y: 0, width: 188, height: 62))
+        let selectedContainer = SelectedContentView(frame: platter.bounds)
+        let lens = _UILiquidLensView(frame: CGRect(x: 4, y: 4, width: 94, height: 54))
+        let destOut = DestOutView(frame: CGRect(x: 0, y: 0, width: 94, height: 54))
+        destOut.backgroundColor = .black
+
+        let selTab1 = _UITabButton(frame: CGRect(x: 4, y: 4, width: 94, height: 54))
+        let selIcon1 = UIImageView(frame: CGRect(x: 30, y: 8, width: 33, height: 25))
+        let selLabel1 = UILabel(frame: CGRect(x: 10, y: 35, width: 74, height: 12))
+        selLabel1.text = "Monitor"
+        selTab1.addSubview(selIcon1)
+        selTab1.addSubview(selLabel1)
+
+        let selTab2 = _UITabButton(frame: CGRect(x: 90, y: 4, width: 94, height: 54))
+        let selIcon2 = UIImageView(frame: CGRect(x: 30, y: 8, width: 34, height: 25))
+        let selLabel2 = UILabel(frame: CGRect(x: 10, y: 35, width: 74, height: 12))
+        selLabel2.text = "Cameras"
+        selTab2.addSubview(selIcon2)
+        selTab2.addSubview(selLabel2)
+        selectedContainer.addSubview(selTab1)
+        selectedContainer.addSubview(selTab2)
+
+        let contentContainer = ContentView(frame: platter.bounds)
+        let unselTab1 = _UITabButton(frame: CGRect(x: 4, y: 4, width: 94, height: 54))
+        let unselIcon1 = UIImageView(frame: CGRect(x: 30, y: 8, width: 33, height: 25))
+        let unselLabel1 = UILabel(frame: CGRect(x: 10, y: 35, width: 74, height: 12))
+        unselLabel1.text = "Monitor"
+        unselTab1.addSubview(unselIcon1)
+        unselTab1.addSubview(unselLabel1)
+
+        let unselTab2 = _UITabButton(frame: CGRect(x: 90, y: 4, width: 94, height: 54))
+        let unselIcon2 = UIImageView(frame: CGRect(x: 30, y: 8, width: 34, height: 25))
+        let unselLabel2 = UILabel(frame: CGRect(x: 10, y: 35, width: 74, height: 12))
+        unselLabel2.text = "Cameras"
+        unselTab2.addSubview(unselIcon2)
+        unselTab2.addSubview(unselLabel2)
+        contentContainer.addSubview(unselTab1)
+        contentContainer.addSubview(unselTab2)
+
+        platter.addSubview(selectedContainer)
+        platter.addSubview(lens)
+        platter.addSubview(contentContainer)
+        platter.addSubview(destOut)
+        tabBar.addSubview(platter)
+
+        [barBackground, titleControl, spinner, tinyIcon, zeroInheritedWrapper, tabBar].forEach(window.addSubview)
+
+        let snapshot = try #require(WireframeCapture.capture(
+            windows: [window],
+            safeLabels: ["Settings", "Monitor", "Cameras"],
+            timestampMs: 2000
+        ))
+        let nodes = flattenNodes(snapshot.roots)
+
+        let navBg = try #require(nodes.first { $0.rect.width == 390 && $0.rect.height == 113 })
+        #expect(navBg.role == .container && !navBg.blocked)
+        #expect(navBg.style?.backgroundColor == "#2e063d")
+
+        #expect(!nodes.contains { $0.role == .button && $0.rect.approximatelyEquals(WireframeRect(left: 120, top: 70, width: 150, height: 21)) })
+        let titleNode = try #require(nodes.first { $0.role == .text && $0.label == "Settings" })
+        #expect(titleNode.style?.isHeading == true)
+
+        let spinnerNode = try #require(nodes.first { $0.rect.approximatelyEquals(WireframeRect(left: 176, top: 478, width: 37, height: 37)) })
+        #expect(spinnerNode.role == .icon && !spinnerNode.blocked)
+
+        let tinyIconNode = try #require(nodes.first { $0.rect.approximatelyEquals(WireframeRect(left: 20, top: 200, width: 24, height: 24)) })
+        #expect(tinyIconNode.role == .icon && !tinyIconNode.blocked)
+
+        let avatarNode = try #require(nodes.first { $0.identifier == "profile-avatar" })
+        #expect(avatarNode.role == .image && avatarNode.blocked)
+
+        // Internal dark DestOut mask and liquid lens skipped; overlapping _UITabButton items deduplicated
+        #expect(!nodes.contains { $0.style?.backgroundColor == "#000000" && $0.rect.top >= 761 })
+        let tabItems = nodes.filter { $0.role == .tab && $0.rect.height == 54 }
+        #expect(tabItems.count == 2)
+        #expect(tabItems[0].state.contains(.selected))
+        #expect(tabItems[0].children.first(where: { $0.role == .icon })?.icon == "monitor")
+        #expect(!tabItems[1].state.contains(.selected))
+        #expect(tabItems[1].children.first(where: { $0.role == .icon })?.icon == "camera")
+    }
+
+    @MainActor
+    @Test func iconKeyInferrerCoversAllowlistAndMarkersWithoutLeakingRawLabels() throws {
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Back") == "back")
+        #expect(WireframeCapture.inferIconKey(identifier: "how-it-works-close-button", label: nil) == "close")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Add") == "add")
+        #expect(WireframeCapture.inferIconKey(identifier: "profile-button", label: nil) == "profile")
+        #expect(WireframeCapture.inferIconKey(identifier: "panel-settings", label: nil) == "settings")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Cameras") == "camera")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Monitor") == "monitor")
+        #expect(WireframeCapture.inferIconKey(identifier: "delete-account-button", label: nil) == "delete")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Family members") == "people")
+        #expect(WireframeCapture.inferIconKey(identifier: "panel-how-it-works", label: nil) == "info")
+        #expect(WireframeCapture.inferIconKey(identifier: "settings-privacy-security", label: nil) == "lock")
+        #expect(WireframeCapture.inferIconKey(identifier: "settings-monitor-alerting", label: nil) == "bell")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "checkmark") == "check")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "chevron-right") == "chevron-right")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Menu") == "menu")
+        #expect(WireframeCapture.inferIconKey(identifier: "add-wifi-button", label: nil) == "wifi")
+        #expect(WireframeCapture.inferIconKey(identifier: "upgrade-button", label: nil) == "sparkles")
+
+        // Fails closed for private emails, URLs, long text, or unknown strings
+        #expect(WireframeCapture.inferIconKey(identifier: "jane@example.com", label: "back") == "back")
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "jane@example.com") == nil)
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "https://example.com/profile") == nil)
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "My personal nursery room name monitor") == nil)
+        #expect(WireframeCapture.inferIconKey(identifier: "custom-secret-id", label: "Jane's Nursery") == nil)
+
+        #if canImport(SwiftUI)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        window.isHidden = false
+        let validMarker = ReplayMarkerView(frame: CGRect(x: 20, y: 20, width: 24, height: 24))
+        validMarker.role = .icon
+        validMarker.identifier = "wifi-marker"
+        validMarker.icon = "wifi"
+        let invalidMarker = ReplayMarkerView(frame: CGRect(x: 60, y: 20, width: 24, height: 24))
+        invalidMarker.role = .icon
+        invalidMarker.identifier = "bad-marker"
+        invalidMarker.icon = "Bad Icon!"
+        window.addSubview(validMarker)
+        window.addSubview(invalidMarker)
+        defer {
+            validMarker.removeFromSuperview()
+            invalidMarker.removeFromSuperview()
+        }
+
+        let snapshot = try #require(WireframeCapture.capture(windows: [window], timestampMs: 1200))
+        let nodes = flattenNodes(snapshot.roots)
+        #expect(nodes.first { $0.identifier == "wifi-marker" }?.icon == "wifi")
+        #expect(nodes.first { $0.identifier == "bad-marker" }?.icon == nil)
+
+        struct IconMarkerHostView: View {
+            var body: some View {
+                Text("Wifi").frame(width: 24, height: 24).telemetryReplay(.icon, id: "swiftui-wifi-icon", icon: "wifi")
+            }
+        }
+        let host = UIHostingController(rootView: IconMarkerHostView())
+        let hostWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        hostWindow.rootViewController = host
+        hostWindow.makeKeyAndVisible()
+        host.view.frame = hostWindow.bounds
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let hostedSnapshot = try #require(WireframeCapture.capture(windows: [hostWindow], timestampMs: 1250))
+        let hostedNodes = flattenNodes(hostedSnapshot.roots)
+        #expect(hostedNodes.first { $0.identifier == "swiftui-wifi-icon" }?.icon == "wifi")
+        #endif
+    }
+
+    @MainActor
+    @Test func hostingViewExtractsAccessibilityElementsLayersAndZOrderedBrandLogo() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        let hosting = MockHostingView(frame: window.bounds)
+        hosting.backgroundColor = .white
+
+        let bgLayer = CALayer()
+        bgLayer.frame = window.bounds
+        bgLayer.backgroundColor = UIColor(red: 46.0 / 255.0, green: 6.0 / 255.0, blue: 61.0 / 255.0, alpha: 1.0).cgColor
+        hosting.layer.addSublayer(bgLayer)
+
+        #if canImport(SwiftUI)
+        let logoMarker = ReplayMarkerView(frame: CGRect(x: 115, y: 278, width: 160, height: 160))
+        logoMarker.role = .image
+        logoMarker.identifier = "brand-logo"
+        logoMarker.blocked = true
+        hosting.addSubview(logoMarker)
+        defer { logoMarker.removeFromSuperview() }
+        #endif
+
+        let toggle = UISwitch(frame: CGRect(x: 293, y: 360, width: 63, height: 28))
+        toggle.isOn = true
+        hosting.addSubview(toggle)
+
+        let headerEl = UIAccessibilityElement(accessibilityContainer: hosting)
+        headerEl.accessibilityFrame = CGRect(x: 20, y: 120, width: 200, height: 24)
+        headerEl.accessibilityLabel = "Settings"
+        headerEl.accessibilityTraits = [.header, .staticText]
+
+        let secretEl = UIAccessibilityElement(accessibilityContainer: hosting)
+        secretEl.accessibilityFrame = CGRect(x: 20, y: 160, width: 240, height: 20)
+        secretEl.accessibilityLabel = "Secret Nursery Name"
+        secretEl.accessibilityTraits = [.staticText]
+
+        let buttonEl = UIAccessibilityElement(accessibilityContainer: hosting)
+        buttonEl.accessibilityFrame = CGRect(x: 20, y: 210, width: 160, height: 44)
+        buttonEl.accessibilityLabel = "Save"
+        buttonEl.accessibilityIdentifier = "save-jane@example.com"
+        buttonEl.accessibilityTraits = [.button, .selected]
+
+        let duplicateSwitchEl = UIAccessibilityElement(accessibilityContainer: hosting)
+        duplicateSwitchEl.accessibilityFrame = CGRect(x: 293, y: 360, width: 63, height: 28)
+        duplicateSwitchEl.accessibilityTraits = [.button]
+
+        let groupContainer = UIAccessibilityElement(accessibilityContainer: hosting)
+        groupContainer.isAccessibilityElement = false
+        let disabledEl = UIAccessibilityElement(accessibilityContainer: groupContainer)
+        disabledEl.accessibilityFrame = CGRect(x: 20, y: 420, width: 140, height: 40)
+        disabledEl.accessibilityLabel = "Disabled"
+        disabledEl.accessibilityTraits = [.button, .notEnabled]
+        groupContainer.accessibilityElements = [disabledEl]
+
+        hosting.mockElements = [headerEl, secretEl, buttonEl, duplicateSwitchEl, groupContainer]
+        window.addSubview(hosting)
+
+        let snapshot = try #require(WireframeCapture.capture(
+            windows: [window],
+            safeLabels: ["Settings", "Save", "Disabled"],
+            timestampMs: 3000
+        ))
+        let nodes = flattenNodes(snapshot.roots)
+
+        let bgNode = try #require(nodes.first { $0.style?.backgroundColor == "#2e063d" && $0.rect.width == 390 })
+        #if canImport(SwiftUI)
+        let logoNode = try #require(nodes.first { $0.identifier == "brand-logo" })
+        #expect(logoNode.zIndex > bgNode.zIndex)
+        #expect(logoNode.blocked && logoNode.role == .image)
+        #endif
+
+        let headerNode = try #require(nodes.first { $0.label == "Settings" })
+        #expect(headerNode.role == .text && headerNode.style?.isHeading == true)
+
+        let secretNode = try #require(nodes.first { $0.rect.approximatelyEquals(WireframeRect(left: 20, top: 160, width: 240, height: 20)) })
+        #expect(secretNode.label == nil && secretNode.maskedTextLength == 16)
+
+        let btnNode = try #require(nodes.first { $0.identifier == TelemetryScrub.emailRedacted })
+        #expect(btnNode.role == .button && btnNode.label == "Save" && btnNode.state.contains(.selected))
+
+        let disabledNode = try #require(nodes.first { $0.label == "Disabled" })
+        #expect(disabledNode.role == .button && disabledNode.state.contains(.disabled))
+
+        // UISwitch is preserved once without duplicating its overlapping accessibility element
+        let switchNodes = nodes.filter { $0.rect.approximatelyEquals(WireframeRect(left: 293, top: 360, width: 63, height: 28), tolerance: 4) }
+        #expect(switchNodes.count == 1 && switchNodes[0].role == .switch)
+    }
+
+    @MainActor
+    @Test func coordinatorRecordsTouchesAndRespectsOptOut() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "tk-replay-coord-\(UUID().uuidString)"))
+        let transport = NullReplayTransport()
+        let config = ReplayConfiguration(
+            ingestURL: URL(string: "https://monitoring.test/replay/ingest")!,
+            accessTokenProvider: { "token" },
+            safeLabels: ["Go"],
+            captureInterval: 0.5,
+            flushDelay: 3600
+        )
+        let client = ReplayClient(
+            configuration: config,
+            transport: transport,
+            defaults: defaults,
+            sessionIDProvider: { "sess-coord-1" },
+            metadataProvider: { ReplayMetadata(app: "test", version: "1", platform: "ios", environment: "test") }
+        )
+        TelemetryReplay.install(client)
+        ReplayCaptureCoordinator.install()
+        defer {
+            ReplayCaptureCoordinator.reset()
+            TelemetryReplay.install(nil)
+        }
+
+        // Opted out: touch does not record anything
+        ReplayCaptureCoordinator.handleTouchEnded(at: CGPoint(x: 40, y: 60))
+        #expect(client.bufferedEventCount == 0)
+
+        // Opted in + initial snapshot -> touch produces MouseInteraction events
+        client.setOptIn(true)
+        client.recordSnapshot(WireframeSnapshot(
+            timestampMs: 1000,
+            viewportWidth: 390,
+            viewportHeight: 844,
+            roots: [
+                WireframeNode(id: 1, role: .button, rect: WireframeRect(left: 20, top: 40, width: 100, height: 40), label: "Go"),
+            ]
+        ))
+        #expect(client.bufferedEventCount == 2)
+        ReplayCaptureCoordinator.handleTouchEnded(at: CGPoint(x: 40, y: 60))
+        #expect(client.bufferedEventCount == 5)
+    }
+
+    private func flattenNodes(_ roots: [WireframeNode]) -> [WireframeNode] {
+        var out: [WireframeNode] = []
+        func walk(_ node: WireframeNode) {
+            out.append(node)
+            for child in node.children { walk(child) }
+        }
+        for root in roots { walk(root) }
+        return out
+    }
+    #endif
+}
+
+#if canImport(UIKit)
+private final class _UIBarBackground: UIView {}
+private final class _UINavigationBarTitleControl: UIControl {}
+private final class _UITabButton: UIControl {}
+private final class _UILiquidLensView: UIView {}
+private final class DestOutView: UIView {}
+private final class SelectedContentView: UIView {}
+private final class ContentView: UIView {}
+
+private final class MockHostingView: UIView {
+    var mockElements: [Any] = []
+    override var accessibilityElements: [Any]? {
+        get { mockElements }
+        set { mockElements = newValue ?? [] }
+    }
+}
+#endif
+
+private struct NullReplayTransport: ReplayTransport {
+    func post(_ body: Data, to url: URL, headers: [String: String]) async throws -> ReplayHTTPResponse {
+        ReplayHTTPResponse(status: 204)
+    }
+}

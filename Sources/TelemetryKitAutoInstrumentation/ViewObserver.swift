@@ -11,8 +11,17 @@ import UIKit
 @MainActor
 enum ViewObserver {
     private static var installed = false
+    private static var recordScreenViews = true
+    private static var replayEnabled = false
 
-    static func install() {
+    static func install(recordScreenViews: Bool = true, sessionReplay: Bool = false) {
+        if !installed {
+            self.recordScreenViews = recordScreenViews
+            replayEnabled = sessionReplay
+        } else {
+            self.recordScreenViews = self.recordScreenViews || recordScreenViews
+            replayEnabled = replayEnabled || sessionReplay
+        }
         guard !installed else { return }
         guard let original = class_getInstanceMethod(UIViewController.self, #selector(UIViewController.viewDidAppear(_:))),
               let replacement = class_getInstanceMethod(UIViewController.self, #selector(UIViewController.tk_viewDidAppear(_:))) else { return }
@@ -38,8 +47,12 @@ enum ViewObserver {
     }
 
     static func appeared(_ controller: UIViewController) {
-        guard let name = name(for: controller) else { return }
-        TelemetryViews.changedAutomatically(name)
+        if recordScreenViews, let name = name(for: controller) {
+            TelemetryViews.changedAutomatically(name)
+        }
+        if replayEnabled {
+            ReplayCaptureCoordinator.scheduleCapture()
+        }
     }
 }
 
