@@ -174,6 +174,8 @@ final class ReplayMarkerView: UIView {
     var identifier: String?
     var blocked = false
     var icon: String?
+    /// Set by `.telemetryReplayOccludes(_:)`: the marker then draws an opaque layer instead of enriching a node.
+    var occludesColor: UIColor?
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -206,9 +208,9 @@ enum ReplayMarkerRegistry {
     static func entries(in window: UIWindow, under ancestor: UIView? = nil, excluding claimed: Set<Int>,
                         baseZ: Int = 0) -> [ReplayMarkerEntry] {
         markers.removeAll { $0.view == nil }
-        var out: [ReplayMarkerEntry] = []
+        var found: [(path: [Int], entry: ReplayMarkerEntry)] = []
         for entry in markers {
-            guard let view = entry.view, view.window === window else { continue }
+            guard let view = entry.view, view.window === window, view.occludesColor == nil else { continue }
             let markerID = ObjectIdentifier(view).hashValue
             guard !claimed.contains(markerID) else { continue }
             if let ancestor, !view.isDescendant(of: ancestor) { continue }
@@ -222,17 +224,23 @@ enum ReplayMarkerRegistry {
                 return trimmed.isEmpty ? nil : TelemetryScrub.default.text(trimmed)
             }
             let cleanIcon = sanitizeIcon(view.icon)
-            out.append(ReplayMarkerEntry(
+            found.append((drawOrderPath(of: view), ReplayMarkerEntry(
                 markerID: markerID,
                 role: view.role,
                 rect: rect,
                 identifier: cleanID,
                 blocked: view.blocked,
                 icon: view.blocked ? nil : cleanIcon,
-                zIndex: baseZ + out.count + siblingOrder(of: view)
-            ))
+                zIndex: 0
+            )))
         }
-        return out
+        // Stacking follows draw order (a later subview is above an earlier one), not registration order.
+        found.sort { $0.path.lexicographicallyPrecedes($1.path) }
+        return found.enumerated().map { index, item in
+            var entry = item.entry
+            entry.zIndex = baseZ + index
+            return entry
+        }
     }
 
     private static let iconKeyPattern = try? NSRegularExpression(pattern: "^[a-z0-9_-]{1,32}$")
@@ -257,9 +265,15 @@ enum ReplayMarkerRegistry {
         return false
     }
 
-    private static func siblingOrder(of view: UIView) -> Int {
-        guard let parent = view.superview, let index = parent.subviews.firstIndex(of: view) else { return 0 }
-        return index
+    /// The subview indices from the window down to the view; comparing two paths compares their draw order.
+    private static func drawOrderPath(of view: UIView) -> [Int] {
+        var path: [Int] = []
+        var current = view
+        while let parent = current.superview {
+            path.append(parent.subviews.firstIndex(of: current) ?? 0)
+            current = parent
+        }
+        return path.reversed()
     }
 }
 
@@ -268,6 +282,7 @@ private struct ReplayMarker: UIViewRepresentable {
     let id: String?
     let blocked: Bool
     let icon: String?
+    var occludesColor: UIColor?
 
     func makeUIView(context: Context) -> ReplayMarkerView {
         let view = ReplayMarkerView()
@@ -278,6 +293,7 @@ private struct ReplayMarker: UIViewRepresentable {
         view.identifier = id
         view.blocked = blocked
         view.icon = icon
+        view.occludesColor = occludesColor
         return view
     }
 
@@ -286,6 +302,7 @@ private struct ReplayMarker: UIViewRepresentable {
         view.identifier = id
         view.blocked = blocked
         view.icon = icon
+        view.occludesColor = occludesColor
     }
 }
 
@@ -294,6 +311,12 @@ public extension View {
     func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil) -> some View {
         background(ReplayMarker(role: role, id: id, blocked: blocked, icon: icon))
     }
+
+    /// Declares this view an opaque layer for session replay wireframes (a sign-in shield, a privacy screen): the replay draws
+    /// its bounds in `background`, fully opaque, above everything drawn before it and below the view's own content.
+    func telemetryReplayOccludes(_ background: Color) -> some View {
+        self.background(ReplayMarker(role: .container, id: nil, blocked: false, icon: nil, occludesColor: UIColor(background)))
+    }
 }
 #elseif canImport(SwiftUI)
 import SwiftUI
@@ -301,6 +324,12 @@ import SwiftUI
 public extension View {
     /// Marks this SwiftUI view for session replay wireframes with a semantic `role`, optional `id`, `blocked` redaction, or `icon`.
     func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil) -> some View {
+        self
+    }
+
+    /// Declares this view an opaque layer for session replay wireframes (a sign-in shield, a privacy screen): the replay draws
+    /// its bounds in `background`, fully opaque, above everything drawn before it and below the view's own content.
+    func telemetryReplayOccludes(_ background: Color) -> some View {
         self
     }
 }

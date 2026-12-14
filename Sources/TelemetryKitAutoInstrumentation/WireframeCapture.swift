@@ -116,7 +116,10 @@ public enum WireframeCapture {
                             forcedRole: WireframeRole? = nil, context: CaptureContext,
                             nextZIndex: inout Int, nextID: inout Int,
                             claimedMarkers: inout Set<Int>) -> [WireframeNode] {
-        guard !isInternalMarkerView(view), !view.isHidden, view.alpha > 0.01 else { return [] }
+        guard !view.isHidden, view.alpha > 0.01 else { return [] }
+        if isInternalMarkerView(view) {
+            return occluderNodes(for: view, in: window, clipRect: clipRect, nextZIndex: &nextZIndex, nextID: &nextID)
+        }
         if let tabBar = context.activeTabBar, shouldSkipInTabBar(view, rootTabBar: tabBar) {
             return []
         }
@@ -126,7 +129,7 @@ public enum WireframeCapture {
             guard !view.clipsToBounds, !view.subviews.isEmpty else { return [] }
             let buttonTitleLabel = (view as? UIButton).flatMap { buttonTitle($0) != nil ? $0.titleLabel : nil }
             var hoisted: [WireframeNode] = []
-            for subview in view.subviews where subview !== buttonTitleLabel {
+            for subview in drawOrdered(view.subviews) where subview !== buttonTitleLabel {
                 hoisted.append(contentsOf: captureView(
                     subview,
                     in: window,
@@ -152,14 +155,14 @@ public enum WireframeCapture {
         let blockedByID = (rawIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
             || (scrubbedIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
 
-        let info = classifyView(
+        let info = applyOcclusion(to: view, classification: classifyView(
             view,
             cgRect: cgRect,
             forcedRole: forcedRole,
             rawIdentifier: rawIdentifier,
             blockedByID: blockedByID,
             context: context
-        )
+        ))
         var children: [WireframeNode] = []
         if info.shouldRecurse {
             let childClip = view.clipsToBounds ? cgRect.intersection(clipRect) : clipRect
@@ -191,7 +194,7 @@ public enum WireframeCapture {
                 )
             } else {
                 let buttonTitleLabel = (view as? UIButton).flatMap { buttonTitle($0) != nil ? $0.titleLabel : nil }
-                for subview in view.subviews where subview !== buttonTitleLabel {
+                for subview in drawOrdered(view.subviews) where subview !== buttonTitleLabel {
                     children.append(contentsOf: captureView(
                         subview,
                         in: window,

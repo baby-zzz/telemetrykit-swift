@@ -28,7 +28,7 @@ extension WireframeCapture {
             claimedMarkers: &claimedMarkers
         )
 
-        for subview in view.subviews {
+        for subview in drawOrdered(view.subviews) {
             let objID = ObjectIdentifier(subview)
             guard !visitedSubviews.contains(objID) else { continue }
             visitedSubviews.insert(objID)
@@ -88,7 +88,7 @@ extension WireframeCapture {
                                      visitedSubviews: inout Set<ObjectIdentifier>,
                                      entries: inout [WireframeNode], nextZIndex: inout Int,
                                      nextID: inout Int, claimedMarkers: inout Set<Int>) {
-        guard let sublayers = layer.sublayers else { return }
+        guard let sublayers = layer.sublayers.map(drawOrdered) else { return }
         for sublayer in sublayers {
             guard !sublayer.isHidden, sublayer.opacity > 0.01 else { continue }
 
@@ -216,7 +216,7 @@ extension WireframeCapture {
                                            visitedSubviews: inout Set<ObjectIdentifier>,
                                            entries: inout [WireframeNode], nextZIndex: inout Int,
                                            nextID: inout Int, claimedMarkers: inout Set<Int>) {
-        guard let sublayers = layer.sublayers else { return }
+        guard let sublayers = layer.sublayers.map(drawOrdered) else { return }
         for sublayer in sublayers {
             guard !sublayer.isHidden, sublayer.opacity > 0.01 else { continue }
             if let subview = sublayer.delegate as? UIView, subview !== hostingView {

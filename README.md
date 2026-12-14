@@ -237,6 +237,26 @@ ReplayConfiguration(ingestURL: url, accessTokenProvider: { token },
                     themeProvider: { AppTheme.current.isDark ? .dark : .light })
 ```
 
+## Session replay stacking and occluding layers
+
+Wireframe nodes are stacked in draw order: a view drawn later (a later subview, or a higher `zPosition`) is above an earlier
+one, and SwiftUI markers follow their position in the view hierarchy rather than the order they appeared in. A full-screen
+overlay therefore hides the page beneath it in the replay when the overlay draws an opaque background UIKit can read. For an
+overlay that UIKit cannot read (a SwiftUI shield, a privacy screen drawn by a layer), declare it an opaque layer. The replay
+then draws its bounds in that colour (always fully opaque, inline, so the player's stylesheet cannot make it transparent),
+above everything drawn before it and below its own content:
+
+```swift
+// SwiftUI
+ZStack { ShieldContent() }
+    .telemetryReplayOccludes(Color(red: 0.18, green: 0.02, blue: 0.24))
+
+// UIKit
+shieldView.telemetryReplayOccludes(UIColor(red: 0.18, green: 0.02, blue: 0.24, alpha: 1))
+```
+
+Declare it on the overlay's root view, so the colour sits directly beneath the overlay's content. Pass nil in UIKit to remove it.
+
 ## Privacy notes
 
 - **Scrubbing.** Every free string (event attributes, log context, exception values and context, measurement context) is

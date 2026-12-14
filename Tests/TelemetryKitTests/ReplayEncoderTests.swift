@@ -271,6 +271,25 @@ struct ReplayEncoderTests {
         #expect(textContents == ["****", "********", "****************"])
     }
 
+    @Test func occludingContainerKeepsItsOpaqueBackgroundInline() throws {
+        let encoder = RrwebEncoder()
+        let snapshot = WireframeSnapshot(
+            timestampMs: 1,
+            viewportWidth: 320,
+            viewportHeight: 640,
+            roots: [
+                WireframeNode(id: 1, role: .container, rect: WireframeRect(left: 0, top: 0, width: 320, height: 640), zIndex: 7,
+                              identifier: "shield", style: WireframeStyle(backgroundColor: "#2e053d")),
+            ]
+        )
+        let full = encoder.encodeFullSnapshot(snapshot)
+        let shield = try #require(flattenElements(full.event).first { $0.attributes?["data-tk-id"] == "shield" })
+        let style = try #require(shield.attributes?["style"])
+        #expect(style.contains("background:#2e053d"))
+        #expect(style.contains("z-index:7"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-container{background:transparent"))
+    }
+
     @Test func touchEventsResolveUniqueNodeIDsAndFallbackToBody() {
         let encoder = RrwebEncoder()
         let snapshot = WireframeSnapshot(
