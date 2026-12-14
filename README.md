@@ -237,6 +237,19 @@ ReplayConfiguration(ingestURL: url, accessTokenProvider: { token },
                     themeProvider: { AppTheme.current.isDark ? .dark : .light })
 ```
 
+## Session replay capture timing
+
+A snapshot is captured once the UI has settled, so a screen transition or crossfade is never recorded half-way (alpha is
+not part of the wireframe, so both screens would show at full strength). Every change (a view change, a touch, a screen
+change) restarts a wait of `settleDelay` (default 0.25 s); when changes never stop, a snapshot is captured `maxSettleWait`
+(default 1 s) after the first unsettled change. `captureInterval` still keeps two snapshots apart. Touches are recorded
+immediately, only the snapshot that follows them waits. A pending snapshot is captured right away when the app enters the
+background.
+
+```swift
+ReplayConfiguration(ingestURL: url, accessTokenProvider: { token }, settleDelay: 0.25, maxSettleWait: 1.0)
+```
+
 ## Session replay stacking and occluding layers
 
 Wireframe nodes are stacked in draw order: a view drawn later (a later subview, or a higher `zPosition`) is above an earlier

@@ -133,33 +133,35 @@ enum ReplayMarkerTree {
     }
 }
 
-/// Platform-free throttling state machine for capture triggers (zero idle timers).
+/// Platform-free settle-debounce state machine for capture triggers (zero idle timers). A change reschedules the capture to
+/// `settle` seconds later, so a burst of changes (a screen transition, a crossfade) gives one snapshot after it is over;
+/// continuous changes still give one snapshot `maxWait` seconds after the first unsettled change. Captures stay at least
+/// `interval` seconds apart.
 struct ReplayCaptureThrottler: Sendable {
-    enum ScheduleAction: Equatable, Sendable {
-        case ignore
-        case nextTurn
-        case afterDelay(TimeInterval)
-    }
-
     private(set) var lastCaptureTime: TimeInterval?
-    private(set) var pending = false
+    /// The first change that no snapshot has covered yet.
+    private(set) var firstChangeTime: TimeInterval?
 
-    mutating func requestCapture(now: TimeInterval, interval: TimeInterval) -> ScheduleAction {
-        guard !pending else { return .ignore }
-        pending = true
-        guard let last = lastCaptureTime else { return .nextTurn }
-        let elapsed = now - last
-        if elapsed >= interval || interval <= 0 { return .nextTurn }
-        return .afterDelay(interval - elapsed)
+    var pending: Bool { firstChangeTime != nil }
+
+    /// Notes a change at `now` and returns how long to wait before capturing; each change restarts the wait.
+    mutating func noteChange(now: TimeInterval, interval: TimeInterval, settle: TimeInterval, maxWait: TimeInterval) -> TimeInterval {
+        let first = firstChangeTime ?? now
+        firstChangeTime = first
+        var delay = min(max(0, settle), max(0, first + maxWait - now))
+        if let last = lastCaptureTime {
+            delay = max(delay, last + interval - now)
+        }
+        return max(0, delay)
     }
 
     mutating func didCapture(at now: TimeInterval) {
         lastCaptureTime = now
-        pending = false
+        firstChangeTime = nil
     }
 
     mutating func cancelPending() {
-        pending = false
+        firstChangeTime = nil
     }
 }
 

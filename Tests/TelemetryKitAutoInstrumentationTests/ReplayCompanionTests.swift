@@ -59,21 +59,56 @@ struct ReplayCompanionTests {
         #expect(merged[1].role == .button && merged[1].identifier == "submit-btn")
     }
 
-    @Test func throttlerCoalescesBurstsAndHasNoIdleWork() {
+    @Test func settleDefaultsAreConfigurable() {
+        let url = URL(string: "https://monitoring.test/replay/ingest")!
+        let defaults = ReplayConfiguration(ingestURL: url, accessTokenProvider: { nil })
+        #expect(defaults.settleDelay == 0.25)
+        #expect(defaults.maxSettleWait == 1.0)
+        let custom = ReplayConfiguration(ingestURL: url, accessTokenProvider: { nil }, settleDelay: 0.1, maxSettleWait: 2)
+        #expect(custom.settleDelay == 0.1)
+        #expect(custom.maxSettleWait == 2)
+    }
+
+    @Test func throttlerCapturesOnceAfterABurstSettles() {
         var throttler = ReplayCaptureThrottler()
-        #expect(throttler.requestCapture(now: 10.0, interval: 0.5) == .nextTurn)
-        #expect(throttler.requestCapture(now: 10.1, interval: 0.5) == .ignore) // already pending
-        throttler.didCapture(at: 10.0)
+        #expect(!throttler.pending)
+        // A 200 ms crossfade reports changes every 50 ms; each one pushes the capture 250 ms past itself
+        var captureAt = 0.0
+        for step in 0..<5 {
+            let now = 10.0 + Double(step) * 0.05
+            let delay = throttler.noteChange(now: now, interval: 0.5, settle: 0.25, maxWait: 1.0)
+            #expect(delay == 0.25)
+            captureAt = now + delay
+        }
+        #expect(throttler.pending)
+        #expect(abs(captureAt - 10.45) < 0.0001)
+        throttler.didCapture(at: captureAt)
+        #expect(!throttler.pending)
+    }
 
-        // Within 0.5 s interval: schedules trailing delay
-        #expect(throttler.requestCapture(now: 10.25, interval: 0.5) == .afterDelay(0.25))
-        #expect(throttler.requestCapture(now: 10.30, interval: 0.5) == .ignore)
-        throttler.didCapture(at: 10.5)
+    @Test func throttlerCapturesAtTheCapWhenChangesNeverSettle() {
+        var throttler = ReplayCaptureThrottler()
+        var now = 5.0
+        var captureAt: Double?
+        while captureAt == nil, now < 20 {
+            let delay = throttler.noteChange(now: now, interval: 0.5, settle: 0.25, maxWait: 1.0)
+            // The wait that would run past the cap is cut to it; the next change would arrive after the capture
+            if now + delay >= 5.0 + 1.0 - 0.0001, delay < 0.25 { captureAt = now + delay }
+            now += 0.1
+        }
+        #expect(abs((captureAt ?? 0) - 6.0) < 0.0001)
+    }
 
-        // Past interval: captures next turn immediately
-        #expect(throttler.requestCapture(now: 11.2, interval: 0.5) == .nextTurn)
+    @Test func throttlerKeepsCapturesApartAndFirstChangeIsNotDelayedByEarlierOnes() {
+        var throttler = ReplayCaptureThrottler()
+        _ = throttler.noteChange(now: 1, interval: 0.5, settle: 0.25, maxWait: 1.0)
+        throttler.didCapture(at: 1.25)
+        // Next change just after a capture waits for the minimum spacing, not only the settle time
+        #expect(abs(throttler.noteChange(now: 1.3, interval: 0.5, settle: 0.25, maxWait: 1.0) - 0.45) < 0.0001)
         throttler.cancelPending()
         #expect(!throttler.pending)
+        // A change long after the last capture starts a fresh wait
+        #expect(throttler.noteChange(now: 9, interval: 0.5, settle: 0.25, maxWait: 1.0) == 0.25)
     }
 
     // MARK: - UIKit + SwiftUI capture tests
@@ -604,6 +639,57 @@ struct ReplayCompanionTests {
         #expect(client.bufferedEventCount == 2)
         ReplayCaptureCoordinator.handleTouchEnded(at: CGPoint(x: 40, y: 60))
         #expect(client.bufferedEventCount == 5)
+        // The touch is recorded at once, its snapshot waits for the UI to settle; leaving for the background does not wait
+        ReplayCaptureCoordinator.capturePendingNow()
+    }
+
+    @MainActor
+    @Test func coordinatorCapturesOnceAfterSettlingAndAtTheCapWhileChangesContinue() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "tk-replay-settle-\(UUID().uuidString)"))
+        let config = ReplayConfiguration(
+            ingestURL: URL(string: "https://monitoring.test/replay/ingest")!,
+            optInDefault: true,
+            accessTokenProvider: { "token" },
+            captureInterval: 0,
+            flushDelay: 3600,
+            settleDelay: 0.1,
+            maxSettleWait: 0.4
+        )
+        let client = ReplayClient(
+            configuration: config,
+            transport: NullReplayTransport(),
+            defaults: defaults,
+            sessionIDProvider: { "sess-settle-1" },
+            metadataProvider: { ReplayMetadata(app: "test", version: "1", platform: "ios", environment: "test") }
+        )
+        client.setOptIn(true)
+        TelemetryReplay.install(client)
+        ReplayCaptureCoordinator.install()
+        defer {
+            ReplayCaptureCoordinator.reset()
+            TelemetryReplay.install(nil)
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        let installCapture = ReplayCaptureCoordinator.lastCaptureTime
+
+        // A burst of changes: nothing is captured while it lasts, one capture follows once it settles
+        for _ in 0..<4 {
+            ReplayCaptureCoordinator.scheduleCapture()
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        #expect(ReplayCaptureCoordinator.capturePending)
+        #expect(ReplayCaptureCoordinator.lastCaptureTime == installCapture)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!ReplayCaptureCoordinator.capturePending)
+        let settled = try #require(ReplayCaptureCoordinator.lastCaptureTime)
+
+        // Changes that never settle: a capture still happens by the cap (0.4 s) although each change comes 40 ms after the last
+        for _ in 0..<14 {
+            ReplayCaptureCoordinator.scheduleCapture()
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        let capped = try #require(ReplayCaptureCoordinator.lastCaptureTime)
+        #expect(capped > settled)
     }
 
     private func flattenNodes(_ roots: [WireframeNode]) -> [WireframeNode] {

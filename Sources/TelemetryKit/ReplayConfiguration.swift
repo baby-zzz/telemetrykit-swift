@@ -30,12 +30,17 @@ public struct ReplayConfiguration: Sendable {
     public var defaultTheme: ReplayThemeMode = .system
     /// Optional mapping from the app's own light/dark theme. Called for every snapshot, on an arbitrary queue.
     public var themeProvider: (@Sendable () -> ReplayTheme?)?
+    /// A snapshot is captured once the UI has not changed for this long (a screen transition or crossfade is over by then).
+    public var settleDelay: TimeInterval = 0.25
+    /// Longest wait after the first unsettled change before a snapshot is captured anyway (continuous animation or updates).
+    public var maxSettleWait: TimeInterval = 1.0
 
     public init(ingestURL: URL, optInKey: String = "session_replay_opt_in", optInDefault: Bool = false,
                 accessTokenProvider: @escaping @Sendable () -> String?, safeLabels: Set<String> = [],
                 blockedIdentifiers: Set<String> = [], captureInterval: TimeInterval = 0.5,
                 flushDelay: TimeInterval = 10, flushBytes: Int = 64 * 1024, maxBufferBytes: Int = 1024 * 1024,
-                defaultTheme: ReplayThemeMode = .system, themeProvider: (@Sendable () -> ReplayTheme?)? = nil) {
+                defaultTheme: ReplayThemeMode = .system, themeProvider: (@Sendable () -> ReplayTheme?)? = nil,
+                settleDelay: TimeInterval = 0.25, maxSettleWait: TimeInterval = 1.0) {
         self.ingestURL = ingestURL
         self.optInKey = optInKey
         self.optInDefault = optInDefault
@@ -48,6 +53,8 @@ public struct ReplayConfiguration: Sendable {
         self.maxBufferBytes = maxBufferBytes
         self.defaultTheme = defaultTheme
         self.themeProvider = themeProvider
+        self.settleDelay = settleDelay
+        self.maxSettleWait = maxSettleWait
     }
 
     /// Theme for a snapshot: provider result, else `defaultTheme` light/dark, else the detected theme, else light.

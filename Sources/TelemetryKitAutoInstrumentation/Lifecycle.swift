@@ -18,7 +18,10 @@ enum Lifecycle {
             Telemetry.applicationDidBecomeActive()
         })
         tokens.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { Telemetry.applicationDidEnterBackground() }
+            MainActor.assumeIsolated {
+                ReplayCaptureCoordinator.capturePendingNow()
+                Telemetry.applicationDidEnterBackground()
+            }
         })
         // Installed after the app became active (the usual place for the call): count this foreground too
         if UIApplication.shared.applicationState == .active { Telemetry.applicationDidBecomeActive() }
