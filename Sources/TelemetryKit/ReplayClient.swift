@@ -213,7 +213,8 @@ public final class ReplayClient: @unchecked Sendable {
                 return (false, false)
             }
 
-            let fingerprint = WireframeFingerprint(snapshot)
+            let theme = configuration.resolveTheme(detected: snapshot.theme)
+            let fingerprint = WireframeFingerprint(snapshot, theme: theme)
             guard fingerprint != state.lastFingerprint else { return (false, false) }
 
             let viewport = Viewport(width: snapshot.viewportWidth, height: snapshot.viewportHeight)
@@ -223,7 +224,7 @@ public final class ReplayClient: @unchecked Sendable {
                 newEvents.append(encoder.encodeMeta(timestampMs: snapshot.timestampMs, width: snapshot.viewportWidth,
                                                     height: snapshot.viewportHeight, screenName: snapshot.screenName))
             }
-            let encoded = encoder.encodeFullSnapshot(snapshot)
+            let encoded = encoder.encodeFullSnapshot(snapshot, theme: theme)
             newEvents.append(encoded.event)
 
             guard let encodedPayloads = try? newEvents.map({ try JSONEncoder().encode($0) }) else {

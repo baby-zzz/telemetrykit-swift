@@ -464,4 +464,40 @@ struct ReplayEncoderTests {
         walk(root)
         return out
     }
+
+    // MARK: - Theme
+
+    @Test func bodyCarriesThemeAttributeAndCanvasFollowsIt() throws {
+        let encoder = RrwebEncoder()
+        func body(_ snapshot: WireframeSnapshot, theme: ReplayTheme? = nil) throws -> RrwebNode {
+            let encoded = encoder.encodeFullSnapshot(snapshot, theme: theme)
+            return try #require(flattenElements(encoded.event).first { $0.tagName == "body" })
+        }
+        let plain = WireframeSnapshot(timestampMs: 1, viewportWidth: 100, viewportHeight: 200)
+        let light = try body(plain)
+        #expect(light.attributes?["data-tk-theme"] == "light")
+        #expect(light.attributes?["style"]?.contains("background:#f1f5f9;") == true)
+
+        let detectedDark = try body(WireframeSnapshot(timestampMs: 1, viewportWidth: 100, viewportHeight: 200, theme: .dark))
+        #expect(detectedDark.attributes?["data-tk-theme"] == "dark")
+        #expect(detectedDark.attributes?["style"]?.contains("background:#111217;") == true)
+
+        let overridden = try body(WireframeSnapshot(timestampMs: 1, viewportWidth: 100, viewportHeight: 200, theme: .dark), theme: .light)
+        #expect(overridden.attributes?["data-tk-theme"] == "light")
+    }
+
+    @Test func themeResolutionOrderIsProviderThenDefaultThenDetectedThenLight() {
+        func config(_ mode: ReplayThemeMode, provider: (@Sendable () -> ReplayTheme?)? = nil) -> ReplayConfiguration {
+            ReplayConfiguration(ingestURL: URL(string: "https://x.test")!, accessTokenProvider: { nil },
+                                defaultTheme: mode, themeProvider: provider)
+        }
+        #expect(config(.system, provider: { .dark }).resolveTheme(detected: .light) == .dark)
+        #expect(config(.light, provider: { .dark }).resolveTheme(detected: .light) == .dark)
+        #expect(config(.dark, provider: { nil }).resolveTheme(detected: .light) == .dark)
+        #expect(config(.light, provider: { nil }).resolveTheme(detected: .dark) == .light)
+        #expect(config(.system, provider: { nil }).resolveTheme(detected: .dark) == .dark)
+        #expect(config(.system).resolveTheme(detected: .dark) == .dark)
+        #expect(config(.system).resolveTheme(detected: nil) == .light)
+        #expect(ReplayConfiguration(ingestURL: URL(string: "https://x.test")!, accessTokenProvider: { nil }).defaultTheme == .system)
+    }
 }

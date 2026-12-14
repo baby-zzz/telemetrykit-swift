@@ -86,8 +86,23 @@ public enum WireframeCapture {
             viewportWidth: viewportWidth,
             viewportHeight: viewportHeight,
             screenName: screenName ?? Telemetry.currentView,
-            roots: roots
+            roots: roots,
+            theme: detectTheme(baseWindow)
         )
+    }
+
+    /// Theme of the window's root view controller (a SwiftUI `.preferredColorScheme` override counts), else the window's.
+    static func detectTheme(_ window: UIWindow) -> ReplayTheme? {
+        let style = window.rootViewController?.view.traitCollection.userInterfaceStyle ?? window.traitCollection.userInterfaceStyle
+        return theme(for: style)
+    }
+
+    static func theme(for style: UIUserInterfaceStyle) -> ReplayTheme? {
+        switch style {
+        case .dark: return .dark
+        case .light: return .light
+        default: return nil
+        }
     }
 
     private static func activeWindows() -> [UIWindow] {

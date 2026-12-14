@@ -220,6 +220,23 @@ non-release build drop everything, exactly as for the core.
 
 The core never imports SwiftUI, MetricKit or the companion (a test checks that).
 
+## Session replay theme
+
+Each wireframe snapshot tells the replay player whether the app was in light or dark theme (`data-tk-theme` on the
+replay's `<body>`, which also switches the neutral canvas colour). `ReplayConfiguration` picks the theme per snapshot:
+
+1. `themeProvider` (`@Sendable () -> ReplayTheme?`), to map the app's own light/dark theme directly; a nil result falls through.
+2. `defaultTheme`: `.light` or `.dark` forces that theme; `.system` (the default) continues.
+3. The theme the companion detected from the captured window (the root view controller's `userInterfaceStyle`, so a SwiftUI
+   `.preferredColorScheme` override counts, else the window's); unknown when the style is `.unspecified`.
+4. Light.
+
+```swift
+ReplayConfiguration(ingestURL: url, accessTokenProvider: { token },
+                    defaultTheme: .system,
+                    themeProvider: { AppTheme.current.isDark ? .dark : .light })
+```
+
 ## Privacy notes
 
 - **Scrubbing.** Every free string (event attributes, log context, exception values and context, measurement context) is

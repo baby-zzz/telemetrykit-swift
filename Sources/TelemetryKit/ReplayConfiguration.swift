@@ -1,5 +1,19 @@
 import Foundation
 
+/// Visual theme of the app while a wireframe snapshot was captured.
+public enum ReplayTheme: String, Sendable {
+    case light
+    case dark
+}
+
+/// How the replay theme is chosen when the app does not supply one through `ReplayConfiguration.themeProvider`.
+public enum ReplayThemeMode: Sendable {
+    /// Use the theme the companion detected from the window's trait collection (light when unknown).
+    case system
+    case light
+    case dark
+}
+
 /// Configuration for `TelemetryReplay` and `ReplayClient`.
 public struct ReplayConfiguration: Sendable {
     public var ingestURL: URL
@@ -12,11 +26,16 @@ public struct ReplayConfiguration: Sendable {
     public var flushDelay: TimeInterval = 10
     public var flushBytes: Int = 64 * 1024
     public var maxBufferBytes: Int = 1024 * 1024
+    /// Theme used when `themeProvider` returns nil. `.system` follows the detected theme.
+    public var defaultTheme: ReplayThemeMode = .system
+    /// Optional mapping from the app's own light/dark theme. Called for every snapshot, on an arbitrary queue.
+    public var themeProvider: (@Sendable () -> ReplayTheme?)?
 
     public init(ingestURL: URL, optInKey: String = "session_replay_opt_in", optInDefault: Bool = false,
                 accessTokenProvider: @escaping @Sendable () -> String?, safeLabels: Set<String> = [],
                 blockedIdentifiers: Set<String> = [], captureInterval: TimeInterval = 0.5,
-                flushDelay: TimeInterval = 10, flushBytes: Int = 64 * 1024, maxBufferBytes: Int = 1024 * 1024) {
+                flushDelay: TimeInterval = 10, flushBytes: Int = 64 * 1024, maxBufferBytes: Int = 1024 * 1024,
+                defaultTheme: ReplayThemeMode = .system, themeProvider: (@Sendable () -> ReplayTheme?)? = nil) {
         self.ingestURL = ingestURL
         self.optInKey = optInKey
         self.optInDefault = optInDefault
@@ -27,6 +46,18 @@ public struct ReplayConfiguration: Sendable {
         self.flushDelay = flushDelay
         self.flushBytes = flushBytes
         self.maxBufferBytes = maxBufferBytes
+        self.defaultTheme = defaultTheme
+        self.themeProvider = themeProvider
+    }
+
+    /// Theme for a snapshot: provider result, else `defaultTheme` light/dark, else the detected theme, else light.
+    public func resolveTheme(detected: ReplayTheme?) -> ReplayTheme {
+        if let provided = themeProvider?() { return provided }
+        switch defaultTheme {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return detected ?? .light
+        }
     }
 }
 

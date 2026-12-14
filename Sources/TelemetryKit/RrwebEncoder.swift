@@ -224,14 +224,17 @@ public struct RrwebEncoder: Sendable {
     }
 
     /// Encodes a `FullSnapshot` (`type: 2`) event for `snapshot`.
-    public func encodeFullSnapshot(_ snapshot: WireframeSnapshot) -> EncodedSnapshot {
+    /// `theme` (the resolved one) defaults to `snapshot.theme`, then light.
+    public func encodeFullSnapshot(_ snapshot: WireframeSnapshot, theme: ReplayTheme? = nil) -> EncodedSnapshot {
+        let theme = theme ?? snapshot.theme ?? .light
+        let canvas = theme == .dark ? "#111217" : "#f1f5f9"
         var nextID = 7
         var nodeIDMap: [Int: Int] = [:]
         let childNodes = snapshot.roots.map { encodeNode($0, nextID: &nextID, nodeIDMap: &nodeIDMap) }
 
         let bodyID = 6
-        let bodyStyle = "margin:0;padding:0;width:\(snapshot.viewportWidth)px;height:\(snapshot.viewportHeight)px;position:relative;overflow:hidden;background:#f1f5f9;"
-        let body = RrwebNode.element(id: bodyID, tagName: "body", attributes: ["style": bodyStyle], childNodes: childNodes)
+        let bodyStyle = "margin:0;padding:0;width:\(snapshot.viewportWidth)px;height:\(snapshot.viewportHeight)px;position:relative;overflow:hidden;background:\(canvas);"
+        let body = RrwebNode.element(id: bodyID, tagName: "body", attributes: ["style": bodyStyle, "data-tk-theme": theme.rawValue], childNodes: childNodes)
         let style = RrwebNode.element(id: 5, tagName: "style", attributes: ["_cssText": Self.stylesheet])
         let head = RrwebNode.element(id: 4, tagName: "head", childNodes: [style])
         let html = RrwebNode.element(id: 3, tagName: "html", childNodes: [head, body])

@@ -145,8 +145,12 @@ public struct WireframeSnapshot: Equatable, Hashable, Sendable {
     public var viewportHeight: Int
     public var screenName: String?
     public var roots: [WireframeNode]
+    /// Theme detected at capture time, nil when unknown.
+    public var theme: ReplayTheme?
 
-    public init(timestampMs: Int64, viewportWidth: Int, viewportHeight: Int, screenName: String? = nil, roots: [WireframeNode] = []) {
+    public init(timestampMs: Int64, viewportWidth: Int, viewportHeight: Int, screenName: String? = nil, roots: [WireframeNode] = [],
+                theme: ReplayTheme? = nil) {
+        self.theme = theme
         self.timestampMs = timestampMs
         self.viewportWidth = max(0, viewportWidth)
         self.viewportHeight = max(0, viewportHeight)
@@ -239,8 +243,10 @@ struct WireframeFingerprint: Hashable, Sendable {
     private let viewportHeight: Int
     private let screenName: String?
     private let roots: [NodeKey]
+    private let theme: ReplayTheme?
 
-    init(_ snapshot: WireframeSnapshot) {
+    init(_ snapshot: WireframeSnapshot, theme: ReplayTheme? = nil) {
+        self.theme = theme ?? snapshot.theme
         viewportWidth = snapshot.viewportWidth
         viewportHeight = snapshot.viewportHeight
         screenName = snapshot.screenName

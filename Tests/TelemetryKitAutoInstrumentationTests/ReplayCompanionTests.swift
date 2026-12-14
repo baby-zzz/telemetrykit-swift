@@ -238,6 +238,21 @@ struct ReplayCompanionTests {
     }
 
     @MainActor
+    @Test func detectsThemeFromRootViewControllerThenWindow() throws {
+        #expect(WireframeCapture.theme(for: .dark) == .dark)
+        #expect(WireframeCapture.theme(for: .light) == .light)
+        #expect(WireframeCapture.theme(for: .unspecified) == nil)
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        let controller = UIViewController()
+        controller.overrideUserInterfaceStyle = .dark
+        window.rootViewController = controller
+        window.isHidden = false
+        let snapshot = try #require(WireframeCapture.capture(windows: [window], timestampMs: 1000))
+        #expect(snapshot.theme == .dark)
+    }
+
+    @MainActor
     @Test func swiftUIMarkerViewRegistersAndMergesWithWindowCapture() throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
         window.isHidden = false
