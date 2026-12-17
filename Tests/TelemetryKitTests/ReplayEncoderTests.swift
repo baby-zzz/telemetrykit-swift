@@ -54,7 +54,7 @@ struct ReplayEncoderTests {
     // MARK: - Privacy masking and rrweb v2 structure
 
     @Test func encodesValidRrwebV2MetaFullSnapshotAndPrivacyRules() throws {
-        let encoder = RrwebEncoder(safeLabels: ["Save", "Settings"], blockedIdentifiers: ["secret-panel"])
+        let encoder = RrwebEncoder(safeLabels: ["Save", "Settings"], blockedIdentifiers: ["secret-panel"], ids: .automatic)
         let snapshot = WireframeSnapshot(
             timestampMs: 1_765_570_000_000,
             viewportWidth: 390,
@@ -143,7 +143,7 @@ struct ReplayEncoderTests {
         let metaData = try #require(decoded[0]["data"] as? [String: Any])
         #expect(metaData["width"] as? Int == 390)
         #expect(metaData["height"] as? Int == 844)
-        #expect(metaData["href"] as? String == "app://settings?token=[REDACTED]")
+        #expect(metaData["href"] as? String == "app://main")  // a screen name that is not a constant is dropped
 
         #expect(decoded[1]["type"] as? Int == 2)
         let fullData = try #require(decoded[1]["data"] as? [String: Any])
@@ -159,8 +159,9 @@ struct ReplayEncoderTests {
         // Identifier scrubbed and exposed on both data-tk-id and title (without always-on ::after badge overlays)
         #expect(!RrwebEncoder.stylesheet.contains("data-tk-id]::after"))
         #expect(RrwebEncoder.stylesheet.contains(".tk-icon"))
-        let emailButton = try #require(flatNodes.first { $0.attributes?["data-tk-id"] == TelemetryScrub.emailRedacted })
-        #expect(emailButton.attributes?["title"] == TelemetryScrub.emailRedacted)
+        // An identifier with an email in it is not written at all
+        #expect(!jsonString.contains(TelemetryScrub.emailRedacted))
+        #expect(!jsonString.contains("example.com"))
         // Blocked media node has rr_width / rr_height and zero children
         let cameraNode = try #require(flatNodes.first { $0.attributes?["data-tk-id"] == "camera-stream" })
         #expect(cameraNode.attributes?["rr_width"] == "358px")
@@ -173,7 +174,7 @@ struct ReplayEncoderTests {
     }
 
     @Test func encodesNonBlockedIconsAndMatchesWhitespaceNormalizedSafeLabels() throws {
-        let encoder = RrwebEncoder(safeLabels: ["Privacy & Security"])
+        let encoder = RrwebEncoder(safeLabels: ["Privacy & Security"], ids: .automatic)
         let snapshot = WireframeSnapshot(
             timestampMs: 1_500,
             viewportWidth: 390,
@@ -255,7 +256,7 @@ struct ReplayEncoderTests {
         #expect(WireframeNode.bucketLength(9) == 16)
         #expect(WireframeNode.bucketLength(120) == 16)
 
-        let encoder = RrwebEncoder(safeLabels: [])
+        let encoder = RrwebEncoder(safeLabels: [], ids: .automatic)
         let snapshot = WireframeSnapshot(
             timestampMs: 1000,
             viewportWidth: 320,
@@ -272,7 +273,7 @@ struct ReplayEncoderTests {
     }
 
     @Test func occludingContainerKeepsItsOpaqueBackgroundInline() throws {
-        let encoder = RrwebEncoder()
+        let encoder = RrwebEncoder(ids: .automatic)
         let snapshot = WireframeSnapshot(
             timestampMs: 1,
             viewportWidth: 320,
@@ -291,7 +292,7 @@ struct ReplayEncoderTests {
     }
 
     @Test func touchEventsResolveUniqueNodeIDsAndFallbackToBody() {
-        let encoder = RrwebEncoder()
+        let encoder = RrwebEncoder(ids: .automatic)
         let snapshot = WireframeSnapshot(
             timestampMs: 1000,
             viewportWidth: 390,
@@ -351,7 +352,7 @@ struct ReplayEncoderTests {
     }
 
     @Test func encodesStylesHeadingsTransparentContainersAndSanitizesCSS() throws {
-        let encoder = RrwebEncoder(safeLabels: ["Title", "Action"])
+        let encoder = RrwebEncoder(safeLabels: ["Title", "Action"], ids: .automatic)
         let headingStyle = WireframeStyle(
             backgroundColor: "#ffffff",
             borderColor: "#cbd5e1",
@@ -487,7 +488,7 @@ struct ReplayEncoderTests {
     // MARK: - Theme
 
     @Test func bodyCarriesThemeAttributeAndCanvasFollowsIt() throws {
-        let encoder = RrwebEncoder()
+        let encoder = RrwebEncoder(ids: .automatic)
         func body(_ snapshot: WireframeSnapshot, theme: ReplayTheme? = nil) throws -> RrwebNode {
             let encoded = encoder.encodeFullSnapshot(snapshot, theme: theme)
             return try #require(flattenElements(encoded.event).first { $0.tagName == "body" })
@@ -518,5 +519,80 @@ struct ReplayEncoderTests {
         #expect(config(.system).resolveTheme(detected: .dark) == .dark)
         #expect(config(.system).resolveTheme(detected: nil) == .light)
         #expect(ReplayConfiguration(ingestURL: URL(string: "https://x.test")!, accessTokenProvider: { nil }).defaultTheme == .system)
+    }
+
+    // MARK: - Replay identifiers (privacy)
+
+    private func idsInEncoded(_ ids: [String?], encoder: RrwebEncoder) throws -> [String] {
+        let nodes = ids.enumerated().map { index, id in
+            WireframeNode(id: index + 1, role: .button, rect: WireframeRect(left: 0, top: Double(index) * 50, width: 100, height: 40), identifier: id)
+        }
+        let snapshot = WireframeSnapshot(timestampMs: 1, viewportWidth: 390, viewportHeight: 844, roots: nodes)
+        let json = String(decoding: try RrwebEncoder.serialize([encoder.encodeFullSnapshot(snapshot).event]), as: UTF8.self)
+        let regex = try NSRegularExpression(pattern: "\"data-tk-id\":\"([^\"]*)\"")
+        return regex.matches(in: json, range: NSRange(json.startIndex..., in: json)).compactMap { Range($0.range(at: 1), in: json).map { String(json[$0]) } }
+    }
+
+    @Test func replayIdsDefaultMasksEverything() throws {
+        let leaky = ["sign-in-button", "monitor-camera-Soak camera", "alert-camera-14362eaf-1b2c-4d3e-8f9a-0123456789ab",
+                     "member-jane@example.com", "tile-1234567", "alert-cry-Nursery"]
+        let emitted = try idsInEncoded(leaky, encoder: RrwebEncoder())
+        #expect(emitted == Array(repeating: "[masked]", count: leaky.count))
+        let json = String(decoding: try RrwebEncoder.serialize([RrwebEncoder().encodeFullSnapshot(WireframeSnapshot(
+            timestampMs: 1, viewportWidth: 10, viewportHeight: 10,
+            roots: [WireframeNode(id: 1, role: .button, rect: WireframeRect(left: 0, top: 0, width: 5, height: 5), identifier: "monitor-camera-Soak camera")])).event]), as: UTF8.self)
+        #expect(!json.contains("Soak"))
+        #expect(!json.contains("title"))
+        #expect(ReplayConfiguration(ingestURL: URL(string: "https://x.test")!, accessTokenProvider: { nil }).replayIds == .none)
+    }
+
+    @Test func replayIdsLiteralsPassAndTemplatesCollapse() throws {
+        let policy = ElementIds.allowList(literals: ["sign-in-button"], templates: ["alert-cry-*", "monitor-camera-*"])
+        let listed = try idsInEncoded(["sign-in-button", "alert-cry-Nursery", "alert-cry-14362eaf-1b2c", "monitor-camera-Soak camera", "other-Thing"],
+                                      encoder: RrwebEncoder(ids: policy))
+        #expect(listed == ["sign-in-button", "alert-cry-*", "alert-cry-*", "monitor-camera-*", "[masked]"])
+        let json = String(decoding: try RrwebEncoder.serialize([RrwebEncoder(ids: policy).encodeFullSnapshot(WireframeSnapshot(
+            timestampMs: 1, viewportWidth: 10, viewportHeight: 10,
+            roots: [WireframeNode(id: 1, role: .button, rect: WireframeRect(left: 0, top: 0, width: 5, height: 5), identifier: "sign-in-button")])).event]), as: UTF8.self)
+        #expect(json.contains("\"title\":\"sign-in-button\""))
+    }
+
+    @Test func automaticPassesWordLikeNamesWhichIsWhyItIsNotTheDefault() throws {
+        let automatic = try idsInEncoded(["sign-in-button", "alert-cry-Nursery", "alert-cry-Nursery Cam"], encoder: RrwebEncoder(ids: .automatic))
+        #expect(automatic == ["sign-in-button", "alert-cry-Nursery", "[masked]"])
+    }
+
+    @Test func tapIdsStaysSourceCompatible() {
+        let tap: TapIds = .allowList(literals: ["a"], templates: ["b-*"])
+        let element: ElementIds = tap
+        #expect(element.resolve("b-x") == "b-*")
+        #expect(TapIds.automatic.resolve("nav-monitor") == "nav-monitor")
+        #expect(TapIds.none.resolve("nav-monitor") == TapIds.masked)
+        let config = ReplayConfiguration(ingestURL: URL(string: "https://x.test")!, accessTokenProvider: { nil }, replayIds: tap)
+        #expect(config.replayIds == element)
+    }
+
+    @Test func replayIdsPolicyComesFromConfigurationAndKeepsBlockedIdentifiers() throws {
+        let config = ReplayConfiguration(ingestURL: URL(string: "https://x.test")!, accessTokenProvider: { nil })
+        #expect(config.replayIds == .none)
+        let custom = ReplayConfiguration(ingestURL: URL(string: "https://x.test")!, accessTokenProvider: { nil }, replayIds: .allowList(literals: ["a"]))
+        #expect(custom.replayIds == .allowList(literals: ["a"], templates: []))
+
+        let encoder = RrwebEncoder(blockedIdentifiers: ["secret-panel"])
+        let node = WireframeNode(id: 1, role: .container, rect: WireframeRect(left: 0, top: 0, width: 5, height: 5), identifier: "secret-panel")
+        let snapshot = WireframeSnapshot(timestampMs: 1, viewportWidth: 10, viewportHeight: 10, roots: [node])
+        let json = String(decoding: try RrwebEncoder.serialize([encoder.encodeFullSnapshot(snapshot).event]), as: UTF8.self)
+        #expect(json.contains("tk-blocked"))
+    }
+
+    @Test func screenNamesThatAreNotConstantsAreDropped() {
+        let encoder = RrwebEncoder(ids: .automatic)
+        func href(_ name: String?) -> String? {
+            if case let .meta(href, _, _) = encoder.encodeMeta(timestampMs: 1, width: 1, height: 1, screenName: name).data { return href }
+            return nil
+        }
+        #expect(href("monitor") == "app://monitor")
+        #expect(href("Camera Soak camera") == "app://main")
+        #expect(href("camera-14362eaf") == "app://main")
     }
 }

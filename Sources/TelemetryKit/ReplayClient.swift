@@ -96,7 +96,8 @@ public final class ReplayClient: @unchecked Sendable {
         self.configuration = configuration
         self.transport = transport
         self.defaults = defaults
-        encoder = RrwebEncoder(safeLabels: configuration.safeLabels, blockedIdentifiers: configuration.blockedIdentifiers, scrub: scrub)
+        encoder = RrwebEncoder(safeLabels: configuration.safeLabels, blockedIdentifiers: configuration.blockedIdentifiers, scrub: scrub,
+                               ids: configuration.replayIds)
         self.sessionIDProvider = sessionIDProvider
         self.metadataProvider = metadataProvider
         self.onSessionStarted = onSessionStarted

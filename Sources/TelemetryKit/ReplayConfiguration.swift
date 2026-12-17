@@ -22,6 +22,11 @@ public struct ReplayConfiguration: Sendable {
     public var accessTokenProvider: @Sendable () -> String?
     public var safeLabels: Set<String> = []
     public var blockedIdentifiers: Set<String> = []
+    /// Which node identifiers (accessibility identifiers, `telemetryReplay(id:)`) reach the recording as `data-tk-id`.
+    /// Default `.none`: every id is `[masked]`. List the constant ids your player assets match with
+    /// `.allowList(literals:templates:)` (a template match is recorded as the template). `.automatic` is not safe here: it
+    /// cannot tell a one-word name (`alert-cry-Nursery`) from a constant.
+    public var replayIds: ElementIds = .none
     public var captureInterval: TimeInterval = 0.5
     public var flushDelay: TimeInterval = 10
     public var flushBytes: Int = 64 * 1024
@@ -37,7 +42,7 @@ public struct ReplayConfiguration: Sendable {
 
     public init(ingestURL: URL, optInKey: String = "session_replay_opt_in", optInDefault: Bool = false,
                 accessTokenProvider: @escaping @Sendable () -> String?, safeLabels: Set<String> = [],
-                blockedIdentifiers: Set<String> = [], captureInterval: TimeInterval = 0.5,
+                blockedIdentifiers: Set<String> = [], replayIds: ElementIds = .none, captureInterval: TimeInterval = 0.5,
                 flushDelay: TimeInterval = 10, flushBytes: Int = 64 * 1024, maxBufferBytes: Int = 1024 * 1024,
                 defaultTheme: ReplayThemeMode = .system, themeProvider: (@Sendable () -> ReplayTheme?)? = nil,
                 settleDelay: TimeInterval = 0.25, maxSettleWait: TimeInterval = 1.0) {
@@ -47,6 +52,7 @@ public struct ReplayConfiguration: Sendable {
         self.accessTokenProvider = accessTokenProvider
         self.safeLabels = safeLabels
         self.blockedIdentifiers = blockedIdentifiers
+        self.replayIds = replayIds
         self.captureInterval = captureInterval
         self.flushDelay = flushDelay
         self.flushBytes = flushBytes

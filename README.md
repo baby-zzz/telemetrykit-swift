@@ -205,6 +205,10 @@ background view that is asked first; `id` is a `StaticString`, so a constant). U
 - `.allowList(literals: ["sign-in-button"], templates: ["monitor-tile-*"])`: a literal is sent as is, an id matching a
   template (`*` = any text) as the template, everything else `[masked]`. Recommended when identifiers can embed user data.
 
+`.automatic` also masks an id with a generated-looking segment (six or more letters and digits mixed, or eight or more hex
+characters with a digit: UUIDs, hashes). It cannot tell `alert-cry-Nursery` from a constant, so an app whose identifiers are
+built from names must use `.allowList` with templates.
+
 ### Privacy rules of the companion
 
 Names and attribute values are constants, enumerations or ids that passed `TapIds`; free strings (exception reasons) go
@@ -219,6 +223,42 @@ non-release build drop everything, exactly as for the core.
 | `TelemetryKitAutoInstrumentation` | `TelemetryKit`, Foundation, UIKit, MetricKit (iOS only), SwiftUI (only for `.telemetryTap`). No third-party code. | iOS 17+; on macOS only the exception and signal handlers build, the UIKit features are compiled out |
 
 The core never imports SwiftUI, MetricKit or the companion (a test checks that).
+
+## Session replay identifiers
+
+Apps build identifiers from data (`alert-cry-Nursery`, `monitor-camera-<uuid>`), so an identifier is **never recorded as it
+is** unless the app said it is a constant. `ReplayConfiguration.replayIds` is an `ElementIds` (the rule of `TapIds`, which
+is now a typealias of it, in the core; code importing either product keeps compiling):
+
+- `.none` (default): every identifier is recorded as `data-tk-id="[masked]"`, with no `title` tooltip.
+- `.allowList(literals: ["sign-in-button"], templates: ["alert-cry-*", "monitor-camera-*"])`: a literal is recorded as it
+  is, an id matching a template as the template (`alert-cry-Nursery` becomes `alert-cry-*`), every other id is `[masked]`.
+  Pass your constant ids, including every id the replay player's brand assets match, and a template for each family built
+  from data.
+- `.automatic`: ids that look like constants are recorded. **Not safe for replay.** It masks spaces, long digit runs, UUIDs,
+  hashes, `@` and scrubbed text, but it cannot tell a one-word name like `Nursery` from a constant, so
+  `alert-cry-Nursery` passes. Use it only when no identifier of the app is built from data.
+
+```swift
+ReplayConfiguration(ingestURL: url, accessTokenProvider: { token },
+                    replayIds: .allowList(literals: ["sign-in-button"], templates: ["alert-cry-*", "monitor-camera-*"]))
+// reuse the taps' policy: replayIds: tapIds (TapIds is ElementIds)
+```
+
+The screen name in the `Meta` event must look like a constant too, else it is `app://main`. Free text never reaches a
+recording: labels and values stay masked unless listed in `safeLabels`, icon keys come from a closed list or are stated by
+the app.
+
+## Session replay fidelity
+
+- **Icons.** Symbol (`UIImage(systemName:)`) and template images up to 96 pt are drawn as icons, not blocked images; photos,
+  video and web views stay blocked. The icon key is inferred from the identifier or accessibility label (closed list; a verb
+  such as "add" wins over the noun after it, `play` gives none). State it where inference is wrong or missing:
+  `view.telemetryReplayIcon("add")` (UIKit) or `.telemetryReplay(.icon, icon: "add")` (SwiftUI); a lowercase constant, never data.
+- **Buttons.** A `UIButton.Configuration` button without its own background colour but with a light title (a filled button)
+  gets its tint as background.
+- **Toggles.** `UISwitch`, accessibility elements with the toggle trait and a value of `1`/`on`/`true` (read as yes or no
+  only) are captured as checked (`tk-checked`); a selected toggle, checkbox or radio element is checked too.
 
 ## Session replay theme
 

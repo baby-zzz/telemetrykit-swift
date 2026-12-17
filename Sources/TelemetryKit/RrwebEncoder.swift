@@ -209,11 +209,16 @@ public struct RrwebEncoder: Sendable {
     private let safeLabels: Set<String>
     private let blockedIdentifiers: Set<String>
     private let scrub: TelemetryScrub
+    private let ids: ElementIds
 
-    public init(safeLabels: Set<String> = [], blockedIdentifiers: Set<String> = [], scrub: TelemetryScrub = .default) {
+    /// `ids` decides which node identifiers reach the recording (`data-tk-id`): a listed constant as is, a template match as
+    /// the template, everything else `[masked]` (the default `.none` masks all). Masked ids get no `title`.
+    public init(safeLabels: Set<String> = [], blockedIdentifiers: Set<String> = [], scrub: TelemetryScrub = .default,
+                ids: ElementIds = .none) {
         self.safeLabels = safeLabels
         self.blockedIdentifiers = blockedIdentifiers
         self.scrub = scrub
+        self.ids = ids
     }
 
     /// Encodes a `Meta` (`type: 4`) event for the viewport and optional screen name.
@@ -281,9 +286,9 @@ public struct RrwebEncoder: Sendable {
             "class": cssClasses(for: node, blocked: isBlocked),
             "style": style,
         ]
-        if let scrubbedIdentifier {
-            attributes["data-tk-id"] = scrubbedIdentifier
-            attributes["title"] = scrubbedIdentifier
+        if let emitted = emittedIdentifier(node.identifier) {
+            attributes["data-tk-id"] = emitted
+            if emitted != ElementIds.masked { attributes["title"] = emitted }
         }
         if !isBlocked, let icon = Self.sanitizeIcon(node.icon) {
             attributes["data-tk-icon"] = icon
@@ -427,6 +432,16 @@ public struct RrwebEncoder: Sendable {
         }
     }
 
+    /// What may be written to the recording for an identifier: nil without one, else the id policy's answer (the id, a
+    /// template or `[masked]`), scrubbed.
+    private func emittedIdentifier(_ identifier: String?) -> String? {
+        let resolved = ids.resolve(identifier?.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !resolved.isEmpty else { return nil }
+        if resolved == ElementIds.masked { return resolved }
+        let scrubbed = scrub.text(resolved)
+        return ReplayTripwire.containsForbiddenContent(scrubbed) ? ElementIds.masked : String(scrubbed.prefix(128))
+    }
+
     private func sanitizeIdentifier(_ identifier: String?) -> String? {
         guard let identifier, !identifier.isEmpty else { return nil }
         let scrubbed = scrub.text(identifier)
@@ -437,7 +452,7 @@ public struct RrwebEncoder: Sendable {
     private func sanitizeScreenName(_ screenName: String?) -> String? {
         guard let screenName, !screenName.isEmpty else { return nil }
         let cleaned = scrub.text(screenName).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, !ReplayTripwire.containsForbiddenContent(cleaned) else { return nil }
+        guard !cleaned.isEmpty, !ReplayTripwire.containsForbiddenContent(cleaned), ElementIds.looksConstant(cleaned) else { return nil }
         return cleaned
     }
 
