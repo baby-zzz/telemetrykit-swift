@@ -3,6 +3,14 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-17
+
+### Changed
+- element ids are masked unless the app allow-lists them (breaking)
+
+### Added
+- toggle state, explicit and better inferred icons, symbol images as icons
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
