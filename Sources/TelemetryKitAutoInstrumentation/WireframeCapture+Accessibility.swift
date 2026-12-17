@@ -119,6 +119,8 @@ extension WireframeCapture {
         let role: WireframeRole
         if blockedByID {
             role = .container
+        } else if Self.isIndeterminateProgress(traits: traits, value: element.accessibilityValue) {
+            role = .icon
         } else if traits.contains(.toggleButton) {
             role = .switch
         } else if traits.contains(.button) || traits.contains(.link) {
@@ -137,11 +139,24 @@ extension WireframeCapture {
             state.insert(.checked)
         }
         let blocked = blockedByID || role == .image
-        let inferredIcon = (!blocked && (rawIdentifier?.hasPrefix("monitor-camera-") != true))
-            ? inferIconKey(identifier: rawIdentifier, label: rawLabel)
-            : nil
+        let inferredIcon: String? = if blocked {
+            nil
+        } else if Self.isIndeterminateProgress(traits: traits, value: element.accessibilityValue) {
+            spinnerIconKey
+        } else if rawIdentifier?.hasPrefix("monitor-camera-") != true {
+            inferIconKey(identifier: rawIdentifier, label: rawLabel)
+        } else {
+            nil
+        }
         return AccessibilityCandidate(rect: wireRect, role: role, state: state, scrubbedIdentifier: scrubbedIdentifier,
                                       isHeading: traits.contains(.header), blocked: blocked, inferredIcon: inferredIcon, text: textResult)
+    }
+
+    /// An indeterminate loading indicator as accessibility sees it (SwiftUI `ProgressView()`): it updates frequently, has no
+    /// value (a determinate one reads "50%") and is not a button, image, link or text. The label ("In progress") is never kept.
+    static func isIndeterminateProgress(traits: UIAccessibilityTraits, value: String?) -> Bool {
+        guard traits.contains(.updatesFrequently), value?.isEmpty ?? true else { return false }
+        return traits.isDisjoint(with: [.button, .link, .image, .staticText, .header, .toggleButton, .adjustable])
     }
 
     /// The value of a toggle, read as a yes/no only (the text itself is never kept).
@@ -274,10 +289,12 @@ extension WireframeCapture {
         return nil
     }
 
+    static let spinnerIconKey = "spinner"
+
     static let allowedIconKeys: Set<String> = [
         "back", "close", "add", "profile", "settings", "camera", "monitor",
         "delete", "people", "info", "lock", "bell", "check", "chevron-right",
-        "menu", "wifi", "sparkles",
+        "menu", "wifi", "sparkles", spinnerIconKey,
     ]
 
     static func inferIconKey(from raw: String, maxWords: Int) -> String? {

@@ -382,6 +382,9 @@ struct ReplayEncoderTests {
                               zIndex: 2, label: "Action", style: unsafeStyle),
                 WireframeNode(id: 4, role: .switch, rect: WireframeRect(left: 16, top: 120, width: 51, height: 31),
                               zIndex: 3, state: [.checked]),
+                WireframeNode(id: 5, role: .checkbox, rect: WireframeRect(left: 0, top: 200, width: 350, height: 44), zIndex: 4, state: [.checked, .selected]),
+                WireframeNode(id: 6, role: .radio, rect: WireframeRect(left: 0, top: 250, width: 350, height: 44), zIndex: 5),
+                WireframeNode(id: 7, role: .checkbox, rect: WireframeRect(left: 0, top: 300, width: 22, height: 22), zIndex: 6, state: [.checked]),
             ]
         )
 
@@ -390,12 +393,17 @@ struct ReplayEncoderTests {
         #expect(RrwebEncoder.stylesheet.contains(".tk-switch.tk-checked::before"))
         #expect(RrwebEncoder.stylesheet.contains(".tk-checkbox.tk-checked::before"))
         #expect(RrwebEncoder.stylesheet.contains(".tk-radio.tk-checked::before"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-row.tk-checkbox.tk-checked::before"))
+        #expect(RrwebEncoder.stylesheet.contains(".tk-row.tk-radio.tk-checked::before"))
         #expect(RrwebEncoder.stylesheet.contains(".tk-tab.tk-selected"))
         #expect(RrwebEncoder.stylesheet.contains(".tk-heading"))
 
         let encoded = encoder.encodeFullSnapshot(snapshot)
         let jsonString = try #require(String(data: try RrwebEncoder.serialize([encoded.event]), encoding: .utf8))
         #expect(ReplayTripwire.isValidChunkJSON(jsonString))
+        #expect(jsonString.contains("tk-node tk-checkbox tk-row tk-checked tk-selected"))
+        #expect(jsonString.contains("tk-node tk-radio tk-row"))
+        #expect(jsonString.contains("tk-node tk-checkbox tk-checked"))
 
         let elements = flattenElements(encoded.event)
         let body = try #require(elements.first { $0.tagName == "body" })

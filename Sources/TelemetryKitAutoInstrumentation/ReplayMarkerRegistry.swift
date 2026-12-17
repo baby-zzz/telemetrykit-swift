@@ -10,9 +10,12 @@ struct ReplayMarkerEntry: Equatable, Sendable {
     var blocked: Bool
     var icon: String?
     var zIndex: Int
+    /// The state the app declared for a checkbox or radio row (nil: not declared).
+    var checked: Bool?
 
     init(markerID: Int, role: WireframeRole, rect: WireframeRect, identifier: String?,
-         blocked: Bool, icon: String? = nil, zIndex: Int) {
+         blocked: Bool, icon: String? = nil, zIndex: Int, checked: Bool? = nil) {
+        self.checked = checked
         self.markerID = markerID
         self.role = role
         self.rect = rect
@@ -20,6 +23,14 @@ struct ReplayMarkerEntry: Equatable, Sendable {
         self.blocked = blocked
         self.icon = icon
         self.zIndex = zIndex
+    }
+}
+
+extension ReplayMarkerEntry {
+    /// `checked` and `selected` for a checkbox or radio row the app declared (`checked: true`), none for `false`.
+    var declaredState: Set<NodeState> {
+        guard role == .checkbox || role == .radio, checked == true else { return [] }
+        return [.checked, .selected]
     }
 }
 
@@ -44,6 +55,7 @@ enum ReplayMarkerTree {
                 rect: entry.rect,
                 zIndex: entry.zIndex,
                 identifier: entry.identifier,
+                state: entry.declaredState,
                 blocked: entry.blocked,
                 icon: entry.blocked ? nil : entry.icon
             )
@@ -79,6 +91,13 @@ enum ReplayMarkerTree {
             if enrichMatchingNode(in: &nodes[index].children, with: marker) { return true }
             if nodes[index].role != .container, nodes[index].rect.approximatelyEquals(marker.rect, tolerance: 2) {
                 if marker.role != .container { nodes[index].role = marker.role }
+                if let checked = marker.checked, marker.role == .checkbox || marker.role == .radio {
+                    if checked {
+                        nodes[index].state.formUnion([.checked, .selected])
+                    } else {
+                        nodes[index].state.subtract([.checked, .selected])
+                    }
+                }
                 if nodes[index].identifier == nil, let id = marker.identifier { nodes[index].identifier = id }
                 if marker.zIndex > nodes[index].zIndex { nodes[index].zIndex = marker.zIndex }
                 if marker.blocked {
@@ -176,6 +195,7 @@ final class ReplayMarkerView: UIView {
     var identifier: String?
     var blocked = false
     var icon: String?
+    var checked: Bool?
     /// Set by `.telemetryReplayOccludes(_:)`: the marker then draws an opaque layer instead of enriching a node.
     var occludesColor: UIColor?
 
@@ -233,7 +253,8 @@ enum ReplayMarkerRegistry {
                 identifier: cleanID,
                 blocked: view.blocked,
                 icon: view.blocked ? nil : cleanIcon,
-                zIndex: 0
+                zIndex: 0,
+                checked: view.checked
             )))
         }
         // Stacking follows draw order (a later subview is above an earlier one), not registration order.
@@ -284,6 +305,7 @@ private struct ReplayMarker: UIViewRepresentable {
     let id: String?
     let blocked: Bool
     let icon: String?
+    var checked: Bool?
     var occludesColor: UIColor?
 
     func makeUIView(context: Context) -> ReplayMarkerView {
@@ -295,6 +317,7 @@ private struct ReplayMarker: UIViewRepresentable {
         view.identifier = id
         view.blocked = blocked
         view.icon = icon
+        view.checked = checked
         view.occludesColor = occludesColor
         return view
     }
@@ -304,14 +327,18 @@ private struct ReplayMarker: UIViewRepresentable {
         view.identifier = id
         view.blocked = blocked
         view.icon = icon
+        view.checked = checked
         view.occludesColor = occludesColor
     }
 }
 
 public extension View {
     /// Marks this SwiftUI view for session replay wireframes with a semantic `role`, optional `id`, `blocked` redaction, or `icon`.
-    func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil) -> some View {
-        background(ReplayMarker(role: role, id: id, blocked: blocked, icon: icon))
+    /// `checked` declares the state of a `.checkbox` or `.radio` row (`true`: checked and selected, `false`: neither); `nil` leaves
+    /// the state to what accessibility reports.
+    func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil,
+                         checked: Bool? = nil) -> some View {
+        background(ReplayMarker(role: role, id: id, blocked: blocked, icon: icon, checked: checked))
     }
 
     /// Declares this view an opaque layer for session replay wireframes (a sign-in shield, a privacy screen): the replay draws
@@ -325,7 +352,10 @@ import SwiftUI
 
 public extension View {
     /// Marks this SwiftUI view for session replay wireframes with a semantic `role`, optional `id`, `blocked` redaction, or `icon`.
-    func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil) -> some View {
+    /// `checked` declares the state of a `.checkbox` or `.radio` row (`true`: checked and selected, `false`: neither); `nil` leaves
+    /// the state to what accessibility reports.
+    func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil,
+                         checked: Bool? = nil) -> some View {
         self
     }
 

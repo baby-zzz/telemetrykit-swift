@@ -193,6 +193,13 @@ public struct RrwebEncoder: Sendable {
         .tk-radio{border:1.5px solid #64748b;border-radius:999px;background:#ffffff;}\
         .tk-radio.tk-checked{border-color:#2563eb;}\
         .tk-radio.tk-checked::before{content:'';width:50%;height:50%;border-radius:999px;background:#2563eb;}\
+        .tk-row.tk-checkbox,.tk-row.tk-radio{border:none;border-radius:0;background:transparent;justify-content:flex-start;overflow:visible;}\
+        .tk-row::before{content:'';position:absolute;left:12px;top:50%;width:20px;height:20px;margin-top:-10px;border:1.5px solid #64748b;\
+        border-radius:5px;background:#ffffff;display:flex;align-items:center;justify-content:center;color:#ffffff;font-size:13px;font-weight:700;line-height:1;}\
+        .tk-row.tk-radio::before{border-radius:999px;}\
+        .tk-row.tk-checkbox.tk-checked::before{content:'\\2713';background:#2563eb;border-color:#1d4ed8;width:20px;height:20px;}\
+        .tk-row.tk-radio.tk-checked::before{content:'';background:radial-gradient(circle,#2563eb 0 40%,#ffffff 44%);border-color:#2563eb;width:20px;height:20px;}\
+        .tk-row.tk-selected{outline:none;background:rgba(37,99,235,0.08);}\
         .tk-selected{outline:2px solid #2563eb;background:#dbeafe;}\
         .tk-focused{outline:2px solid #f59e0b;}\
         .tk-disabled{opacity:0.45;}\
@@ -341,6 +348,8 @@ public struct RrwebEncoder: Sendable {
         var classes = ["tk-node", "tk-\(node.role.rawValue)"]
         if node.style?.isHeading == true { classes.append("tk-heading") }
         if blocked { classes.append("tk-blocked") }
+        // a whole row (not just the control) that is a checkbox or radio: the stylesheet draws the control at its left
+        if node.role == .checkbox || node.role == .radio, node.rect.width >= 80, node.rect.width >= node.rect.height * 2 { classes.append("tk-row") }
         if node.state.contains(.checked) { classes.append("tk-checked") }
         if node.state.contains(.selected) { classes.append("tk-selected") }
         if node.state.contains(.focused) { classes.append("tk-focused") }

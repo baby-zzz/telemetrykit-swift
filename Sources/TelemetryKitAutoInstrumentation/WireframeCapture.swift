@@ -284,9 +284,14 @@ public enum WireframeCapture {
     private static func classifySpecialView(_ view: UIView, state: Set<NodeState>, cgRect: CGRect, rawIdentifier: String?,
                                             blockedByID: Bool, context: CaptureContext) -> Classification? {
         if isActivityIndicator(view) || (view is UIImageView && isDescendantOfClass(matching: "ActivityIndicator", view: view)) {
-            let style = extractStyle(for: view, role: .icon, blocked: false)
+            // a spinner is drawn as the player's animated indicator at the view's size: no fill, border or corner box
+            var style = extractStyle(for: view, role: .icon, blocked: false) ?? WireframeStyle()
+            style.backgroundColor = nil
+            style.cornerRadius = nil
+            style.borderWidth = nil
+            style.borderColor = nil
             return Classification(role: .icon, state: state, label: nil, maskedTextLength: 0,
-                                  blocked: false, style: style, shouldRecurse: false)
+                                  blocked: false, icon: spinnerIconKey, style: style.isEmpty ? nil : style, shouldRecurse: false)
         }
         if isBarBackground(view) || (view is UIImageView && (context.insideBarBackground || isDescendantOfClass(matching: "_UIBarBackground", view: view))) {
             let style = extractStyle(for: view, role: .container, blocked: false)

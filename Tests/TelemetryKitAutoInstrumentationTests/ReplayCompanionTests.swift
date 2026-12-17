@@ -425,6 +425,7 @@ struct ReplayCompanionTests {
 
         let spinnerNode = try #require(nodes.first { $0.rect.approximatelyEquals(WireframeRect(left: 176, top: 478, width: 37, height: 37)) })
         #expect(spinnerNode.role == .icon && !spinnerNode.blocked)
+        #expect(spinnerNode.icon == "spinner")
 
         let tinyIconNode = try #require(nodes.first { $0.rect.approximatelyEquals(WireframeRect(left: 20, top: 200, width: 24, height: 24)) })
         #expect(tinyIconNode.role == .icon && !tinyIconNode.blocked)
@@ -492,6 +493,124 @@ struct ReplayCompanionTests {
         #expect(style?.backgroundColor == "#3366e5")
         let plain = UIButton(type: .system)
         #expect(WireframeCapture.extractStyle(for: plain, role: .button, blocked: false)?.backgroundColor == nil)
+    }
+
+    @MainActor
+    @Test func activityIndicatorIsASpinnerIconWithoutABox() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.frame = CGRect(x: 100, y: 200, width: 20, height: 20)
+        spinner.startAnimating()
+        spinner.backgroundColor = UIColor(white: 0, alpha: 0.6)
+        spinner.layer.cornerRadius = 8
+        spinner.layer.borderWidth = 1
+        spinner.layer.borderColor = UIColor.white.cgColor
+        window.addSubview(spinner)
+        let snapshot = try #require(WireframeCapture.capture(windows: [window], safeLabels: [], timestampMs: 1))
+        let node = try #require(flattenNodes(snapshot.roots).first { $0.rect.approximatelyEquals(WireframeRect(left: 100, top: 200, width: 20, height: 20)) })
+        #expect(node.role == .icon && node.icon == "spinner" && !node.blocked)
+        #expect(node.style?.backgroundColor == nil && node.style?.borderWidth == nil && node.style?.cornerRadius == nil)
+    }
+
+    @MainActor
+    @Test func indeterminateProgressElementIsASpinnerButDeterminateIsNot() {
+        let context = WireframeCapture.CaptureContext(safeLabels: [], blockedIdentifiers: [])
+        func candidate(traits: UIAccessibilityTraits, value: String?) -> WireframeCapture.AccessibilityCandidate {
+            let element = UIAccessibilityElement(accessibilityContainer: UIView())
+            element.accessibilityTraits = traits
+            element.accessibilityLabel = "In progress"
+            element.accessibilityValue = value
+            element.accessibilityFrame = CGRect(x: 0, y: 0, width: 24, height: 24)
+            return WireframeCapture.accessibilityCandidate(for: element, cgRect: element.accessibilityFrame, context: context)
+        }
+        let spinning = candidate(traits: [.updatesFrequently], value: nil)
+        #expect(spinning.role == .icon && spinning.inferredIcon == "spinner" && !spinning.blocked)
+        var entries: [WireframeNode] = []
+        var z = 0, id = 1
+        WireframeCapture.appendNode(for: spinning, into: &entries, nextZIndex: &z, nextID: &id)
+        #expect(entries.first?.role == .icon && entries.first?.icon == "spinner")
+
+        let determinate = candidate(traits: [.updatesFrequently], value: "50%")
+        #expect(determinate.role != .icon && determinate.inferredIcon == nil)
+        let clock = candidate(traits: [.updatesFrequently, .staticText], value: nil)
+        #expect(clock.role == .text && clock.inferredIcon == nil)
+    }
+
+    @MainActor
+    @Test func markedCheckboxAndRadioRowsKeepRoleAndDeclaredState() {
+        let rect = WireframeRect(left: 0, top: 100, width: 350, height: 44)
+        func buttonNode(selected: Bool) -> WireframeNode {
+            WireframeNode(id: 1, role: .button, rect: rect, zIndex: 1, state: selected ? [.selected] : [])
+        }
+        func merged(_ role: WireframeRole, checked: Bool?, selected: Bool = false) -> WireframeNode {
+            var id = 10
+            let marker = ReplayMarkerEntry(markerID: 1, role: role, rect: rect, identifier: nil, blocked: false, zIndex: 5, checked: checked)
+            return ReplayMarkerTree.merge(uiKitChildren: [buttonNode(selected: selected)], markers: [marker], nextID: &id)[0]
+        }
+        let on = merged(.checkbox, checked: true)
+        #expect(on.role == .checkbox && on.state.contains(.checked) && on.state.contains(.selected))
+        let off = merged(.checkbox, checked: false)
+        #expect(off.role == .checkbox && !off.state.contains(.checked) && !off.state.contains(.selected))
+        let radioOn = merged(.radio, checked: true)
+        #expect(radioOn.role == .radio && radioOn.state.contains(.checked))
+        let radioOff = merged(.radio, checked: false)
+        #expect(radioOff.role == .radio && radioOff.state.isEmpty)
+        // nil keeps what accessibility reported
+        let undeclared = merged(.checkbox, checked: nil, selected: true)
+        #expect(undeclared.role == .checkbox && undeclared.state == [.selected])
+        // a marker on a role that is not a checkbox or radio ignores `checked`
+        #expect(merged(.button, checked: true).state.isEmpty)
+
+        // no node at that rect: the marker becomes the node
+        var id = 10
+        let alone = ReplayMarkerEntry(markerID: 2, role: .radio, rect: rect, identifier: nil, blocked: false, zIndex: 5, checked: true)
+        let built = ReplayMarkerTree.merge(uiKitChildren: [], markers: [alone], nextID: &id)
+        #expect(built.first?.role == .radio && built.first?.state == [.checked, .selected])
+    }
+
+    @MainActor
+    @Test func swiftUIMarkerCheckedReachesTheCapturedRow() throws {
+        #if canImport(SwiftUI)
+        struct Rows: View {
+            var body: some View {
+                VStack(spacing: 8) {
+                    Button {} label: { Text("A").frame(maxWidth: .infinity, minHeight: 44) }
+                        .telemetryReplay(.checkbox, checked: true)
+                    Button {} label: { Text("B").frame(maxWidth: .infinity, minHeight: 44) }
+                        .telemetryReplay(.radio, checked: false)
+                    Button {} label: { Text("C").frame(maxWidth: .infinity, minHeight: 44) }
+                        .telemetryReplay(.checkbox)
+                }
+                .frame(width: 300)
+            }
+        }
+        let host = UIHostingController(rootView: Rows())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        let snapshot = try #require(WireframeCapture.capture(windows: [window], timestampMs: 1))
+        let nodes = flattenNodes(snapshot.roots)
+        let checkboxes = nodes.filter { $0.role == .checkbox }
+        let radios = nodes.filter { $0.role == .radio }
+        #expect(checkboxes.count == 2 && radios.count == 1)
+        #expect(checkboxes.contains { $0.state.contains(.checked) && $0.state.contains(.selected) })
+        #expect(checkboxes.contains { $0.state.isEmpty })
+        #expect(radios.first?.state.isEmpty == true)
+        #endif
+    }
+
+    @MainActor
+    @Test func toggleButtonWithoutAMarkerStaysASwitch() {
+        let context = WireframeCapture.CaptureContext(safeLabels: [], blockedIdentifiers: [])
+        let element = UIAccessibilityElement(accessibilityContainer: UIView())
+        element.accessibilityTraits = [.toggleButton, .selected]
+        element.accessibilityLabel = "square, Camera A"
+        element.accessibilityFrame = CGRect(x: 0, y: 100, width: 350, height: 44)
+        let candidate = WireframeCapture.accessibilityCandidate(for: element, cgRect: element.accessibilityFrame, context: context)
+        #expect(candidate.role == .switch)
     }
 
     @MainActor
