@@ -443,6 +443,71 @@ struct ReplayCompanionTests {
     }
 
     @MainActor
+    @Test func symbolImagesAreIconsPhotosStayBlockedAndStatedIconsWin() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        let root = UIView(frame: window.bounds)
+        window.rootViewController?.view.addSubview(root)
+
+        let symbol = UIImageView(image: UIImage(systemName: "plus"))
+        symbol.frame = CGRect(x: 16, y: 40, width: 60, height: 60)
+        symbol.accessibilityIdentifier = "add-camera-button"
+        let template = UIImageView(image: UIImage(systemName: "star")?.withRenderingMode(.alwaysTemplate))
+        template.frame = CGRect(x: 100, y: 40, width: 60, height: 60)
+        let photo = UIImageView(frame: CGRect(x: 16, y: 120, width: 60, height: 60))
+        photo.image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { $0.fill(CGRect(x: 0, y: 0, width: 4, height: 4)) }
+        photo.accessibilityIdentifier = "avatar"
+        let stated = UIImageView(frame: CGRect(x: 100, y: 120, width: 60, height: 60))
+        stated.telemetryReplayIcon("people")
+        let invalid = UIImageView(frame: CGRect(x: 180, y: 120, width: 20, height: 20))
+        invalid.telemetryReplayIcon("Soak camera")
+        [symbol, template, photo, stated, invalid].forEach(root.addSubview)
+
+        let snapshot = try #require(WireframeCapture.capture(windows: [window], timestampMs: 1))
+        let nodes = flattenNodes(snapshot.roots)
+        let icons = nodes.filter { $0.role == .icon && !$0.blocked }
+        #expect(icons.contains { $0.rect.left == 16 && $0.rect.top == 40 && $0.icon == "add" })
+        #expect(icons.contains { $0.rect.left == 100 && $0.rect.top == 40 })
+        #expect(icons.contains { $0.rect.left == 100 && $0.rect.top == 120 && $0.icon == "people" })
+        #expect(nodes.contains { $0.role == .image && $0.blocked && $0.identifier == "avatar" })
+        #expect(!nodes.contains { $0.icon == "Soak camera" })
+    }
+
+    @MainActor
+    @Test func filledButtonKeepsItsTintAsBackground() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        let root = UIView(frame: window.bounds)
+        window.rootViewController?.view.addSubview(root)
+        var config = UIButton.Configuration.filled()
+        config.title = "Save"
+        config.baseForegroundColor = .white
+        let button = UIButton(configuration: config)
+        button.tintColor = UIColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1)
+        button.frame = CGRect(x: 16, y: 40, width: 140, height: 44)
+        root.addSubview(button)
+        let style = WireframeCapture.extractStyle(for: button, role: .button, blocked: false)
+        #expect(style?.backgroundColor == "#3366e5")
+        let plain = UIButton(type: .system)
+        #expect(WireframeCapture.extractStyle(for: plain, role: .button, blocked: false)?.backgroundColor == nil)
+    }
+
+    @MainActor
+    @Test func toggleTraitAndValueGiveCheckedState() {
+        #expect(WireframeCapture.isOnValue("1"))
+        let element = UIAccessibilityElement(accessibilityContainer: UIView())
+        element.accessibilityTraits = [.toggleButton]
+        element.accessibilityValue = "1"
+        element.accessibilityFrame = CGRect(x: 0, y: 0, width: 51, height: 31)
+        let candidate = WireframeCapture.accessibilityCandidate(for: element, cgRect: element.accessibilityFrame,
+                                                                context: WireframeCapture.CaptureContext(safeLabels: [], blockedIdentifiers: []))
+        #expect(candidate.role == .switch)
+        #expect(candidate.state.contains(.checked))
+    }
+
+    @MainActor
     @Test func iconKeyInferrerCoversAllowlistAndMarkersWithoutLeakingRawLabels() throws {
         #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Back") == "back")
         #expect(WireframeCapture.inferIconKey(identifier: "how-it-works-close-button", label: nil) == "close")
@@ -463,6 +528,11 @@ struct ReplayCompanionTests {
         #expect(WireframeCapture.inferIconKey(identifier: "upgrade-button", label: nil) == "sparkles")
 
         // Fails closed for private emails, URLs, long text, or unknown strings
+        #expect(WireframeCapture.inferIconKey(identifier: nil, label: "Add camera") == "add")
+        #expect(WireframeCapture.inferIconKey(identifier: "plus.circle", label: nil) == "add")
+        #expect(WireframeCapture.inferIconKey(identifier: "play.circle", label: nil) == nil)
+        #expect(WireframeCapture.isOnValue("1") && WireframeCapture.isOnValue("On") && !WireframeCapture.isOnValue("0") && !WireframeCapture.isOnValue(nil))
+        #expect(WireframeCapture.isValidIconKey("my-icon_2") && !WireframeCapture.isValidIconKey("Soak camera") && !WireframeCapture.isValidIconKey(""))
         #expect(WireframeCapture.inferIconKey(identifier: "jane@example.com", label: "back") == "back")
         #expect(WireframeCapture.inferIconKey(identifier: nil, label: "jane@example.com") == nil)
         #expect(WireframeCapture.inferIconKey(identifier: nil, label: "https://example.com/profile") == nil)

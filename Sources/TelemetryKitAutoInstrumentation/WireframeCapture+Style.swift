@@ -19,7 +19,7 @@ extension WireframeCapture {
                 cssColor($0.configuration?.background.backgroundColor ?? $0.configuration?.baseBackgroundColor,
                          traitCollection: traits)
             }
-            style.backgroundColor = viewBackground ?? buttonBackground
+            style.backgroundColor = viewBackground ?? buttonBackground ?? filledButtonTint(view as? UIButton)
         }
 
         if view.layer.cornerRadius > 0.01 {
@@ -70,6 +70,24 @@ extension WireframeCapture {
         }
 
         return style.isEmpty ? nil : style
+    }
+
+    /// A `UIButton.Configuration.filled()` button has no background colour of its own (the tint is applied when it draws),
+    /// so a button with a configuration, no colour and a light title is a filled one: its background is the tint.
+    static func filledButtonTint(_ button: UIButton?) -> String? {
+        guard let button, button.configuration != nil else { return nil }
+        let traits = button.traitCollection
+        guard let foreground = (button.configuration?.baseForegroundColor ?? button.titleColor(for: .normal))?.resolvedColor(with: traits),
+              isLight(foreground) else { return nil }
+        return cssColor(button.tintColor, traitCollection: traits)
+    }
+
+    static func isLight(_ color: UIColor) -> Bool {
+        var white: CGFloat = 0, alpha: CGFloat = 0
+        if color.getWhite(&white, alpha: &alpha) { return white > 0.85 && alpha > 0.5 }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &alpha) else { return false }
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 0.85 && alpha > 0.5
     }
 
     static func cssColor(_ color: UIColor?, traitCollection: UITraitCollection) -> String? {

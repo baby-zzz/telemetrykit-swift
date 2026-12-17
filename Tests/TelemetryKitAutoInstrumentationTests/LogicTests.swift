@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-import TelemetryKit
+@testable import TelemetryKit
 @testable import TelemetryKitAutoInstrumentation
 
 @Suite(.serialized)
@@ -20,6 +20,14 @@ struct LogicTests {
         #expect(ids.resolve("has space") == "[masked]")
         #expect(ids.resolve(String(repeating: "a", count: 65)) == "[masked]")
         #expect(ids.resolve(String(repeating: "a", count: 64)) == String(repeating: "a", count: 64))
+    }
+
+    @Test func automaticIdPolicyMasksGeneratedSegments() {
+        let ids = TapIds.automatic
+        #expect(ids.resolve("alert-camera-14362eaf-1b2c-4d3e-8f9a-0123456789ab") == "[masked]")
+        #expect(ids.resolve("alert-camera-ab12cd34-ef56") == "[masked]")
+        #expect(ids.resolve("cam-deadbeef") == "cam-deadbeef")
+        #expect(ids.resolve("ipv4-field") == "ipv4-field")
     }
 
     @Test func allowListIdPolicy() {

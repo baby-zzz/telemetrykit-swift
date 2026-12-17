@@ -155,7 +155,7 @@ public enum WireframeCapture {
         let blockedByID = (rawIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
             || (scrubbedIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
 
-        let info = applyOcclusion(to: view, classification: classifyView(
+        var info = applyOcclusion(to: view, classification: classifyView(
             view,
             cgRect: cgRect,
             forcedRole: forcedRole,
@@ -163,6 +163,7 @@ public enum WireframeCapture {
             blockedByID: blockedByID,
             context: context
         ))
+        if !info.blocked, let stated = view.replayIconKey { info.icon = stated }
         var children: [WireframeNode] = []
         if info.shouldRecurse {
             let childClip = view.clipsToBounds ? cgRect.intersection(clipRect) : clipRect
@@ -291,6 +292,12 @@ public enum WireframeCapture {
             let style = extractStyle(for: view, role: .container, blocked: false)
             return Classification(role: .container, state: state, label: nil, maskedTextLength: 0,
                                   blocked: false, style: style, shouldRecurse: !(view is UIImageView))
+        }
+        if let imageView = view as? UIImageView, !blockedByID, isSymbolLike(imageView, cgRect: cgRect) {
+            let style = extractStyle(for: view, role: .icon, blocked: false)
+            let icon = view.replayIconKey ?? inferIconKey(identifier: rawIdentifier, label: view.accessibilityLabel)
+            return Classification(role: .icon, state: state, label: nil, maskedTextLength: 0,
+                                  blocked: false, icon: icon, style: style, shouldRecurse: false)
         }
         if view is UIImageView, rawIdentifier == nil, !blockedByID, cgRect.width <= 36, cgRect.height <= 36 {
             let style = extractStyle(for: view, role: .icon, blocked: false)

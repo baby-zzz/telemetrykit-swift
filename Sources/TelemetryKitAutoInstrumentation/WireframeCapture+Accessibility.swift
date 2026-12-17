@@ -119,6 +119,8 @@ extension WireframeCapture {
         let role: WireframeRole
         if blockedByID {
             role = .container
+        } else if traits.contains(.toggleButton) {
+            role = .switch
         } else if traits.contains(.button) || traits.contains(.link) {
             role = .button
         } else if traits.contains(.image) {
@@ -129,12 +131,23 @@ extension WireframeCapture {
             role = .container
         }
 
+        let isToggle = traits.contains(.toggleButton)
+        if isToggle || role == .switch || role == .checkbox || role == .radio,
+           traits.contains(.selected) || Self.isOnValue(element.accessibilityValue) {
+            state.insert(.checked)
+        }
         let blocked = blockedByID || role == .image
         let inferredIcon = (!blocked && (rawIdentifier?.hasPrefix("monitor-camera-") != true))
             ? inferIconKey(identifier: rawIdentifier, label: rawLabel)
             : nil
         return AccessibilityCandidate(rect: wireRect, role: role, state: state, scrubbedIdentifier: scrubbedIdentifier,
                                       isHeading: traits.contains(.header), blocked: blocked, inferredIcon: inferredIcon, text: textResult)
+    }
+
+    /// The value of a toggle, read as a yes/no only (the text itself is never kept).
+    static func isOnValue(_ value: String?) -> Bool {
+        guard let value else { return false }
+        return ["1", "on", "true", "yes", "checked", "selected"].contains(value.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     /// Folds an accessibility element into the node already captured at the same rect.
@@ -331,7 +344,12 @@ extension WireframeCapture {
         if tokenSet.contains("menu") || tokenSet.contains("more") || tokenSet.contains("ellipsis") {
             return "menu"
         }
-        if tokenSet.contains("monitor") || tokenSet.contains("play") {
+        // "Add camera", "plus.circle": the verb wins over the noun that follows it
+        if let first = tokens.first, ["add", "plus", "new", "create"].contains(first) || tokenSet.contains("plus") {
+            return "add"
+        }
+        // "play" is not a monitor: a play glyph gets no inferred key (state one with `telemetryReplayIcon`)
+        if tokenSet.contains("monitor") {
             return "monitor"
         }
         if tokenSet.contains("camera") || tokenSet.contains("cameras") || tokenSet.contains("video") {

@@ -6,6 +6,7 @@ import UIKit
 
 private enum OcclusionKey {
     nonisolated(unsafe) static var color: UInt8 = 0
+    nonisolated(unsafe) static var icon: UInt8 = 0
 }
 
 public extension UIView {
@@ -18,13 +19,41 @@ public extension UIView {
     }
 }
 
+public extension UIView {
+    /// States the icon key the session replay shows for this view (`back`, `close`, `add`, `profile`, `settings`, `camera`,
+    /// `monitor`, `delete`, `people`, `info`, `lock`, `bell`, `check`, `chevron-right`, `menu`, `wifi`, `sparkles`, or a key
+    /// your replay player knows: lowercase letters, digits, `-` and `_`, at most 32). Use it where the key inferred from the
+    /// identifier or label is wrong or missing. A constant, never data; anything else is ignored. Nil removes it.
+    @MainActor
+    func telemetryReplayIcon(_ key: String?) {
+        objc_setAssociatedObject(self, &OcclusionKey.icon, key, .OBJC_ASSOCIATION_COPY_NONATOMIC)
+    }
+}
+
 extension UIView {
+    var replayIconKey: String? {
+        guard let key = objc_getAssociatedObject(self, &OcclusionKey.icon) as? String else { return nil }
+        return WireframeCapture.isValidIconKey(key) ? key : nil
+    }
+
     var replayOcclusionColor: UIColor? {
         objc_getAssociatedObject(self, &OcclusionKey.color) as? UIColor
     }
 }
 
 extension WireframeCapture {
+    static func isValidIconKey(_ key: String) -> Bool {
+        (1...32).contains(key.count) && key.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" }
+    }
+
+    /// An image view that shows a symbol or template image of icon size, or one the app gave an icon key: drawn as an icon.
+    /// Photos and other pictures stay blocked.
+    static func isSymbolLike(_ imageView: UIImageView, cgRect: CGRect) -> Bool {
+        if imageView.replayIconKey != nil { return true }
+        guard let image = imageView.image, cgRect.width <= 96, cgRect.height <= 96 else { return false }
+        return image.isSymbolImage || image.renderingMode == .alwaysTemplate
+    }
+
     /// Items in draw order: later items are drawn on top. UIKit keeps sibling order, `zPosition` lifts an item above its siblings.
     static func drawOrdered<T>(_ items: [T], zPosition: (T) -> CGFloat) -> [T] {
         items.enumerated().sorted { lhs, rhs in
