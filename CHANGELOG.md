@@ -3,6 +3,11 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-17
+
+### Added
+- checked state for marked checkbox and radio rows; spinners
+
 ## [0.7.0] - 2026-12-17
 
 ### Changed
