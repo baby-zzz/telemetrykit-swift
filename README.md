@@ -26,7 +26,7 @@ Swift Package Manager, in `Package.swift`:
 <!-- x-release-please-start-version -->
 ```swift
 dependencies: [
-    .package(url: "https://github.com/baby-zzz/telemetrykit-swift.git", from: "0.8.0"),
+    .package(url: "https://github.com/baby-zzz/telemetrykit-swift.git", from: "0.9.0"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [
