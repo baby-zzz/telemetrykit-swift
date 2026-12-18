@@ -173,6 +173,33 @@ struct ReplayEncoderTests {
         #expect(secretPanel.childNodes?.isEmpty == true)
     }
 
+    @Test func unmaskedNodeTextIsRecordedOnlyWhenTheConfigurationListsIdentifiers() throws {
+        let nodes = [
+            WireframeNode(id: 2, role: .text, rect: WireframeRect(left: 0, top: 0, width: 100, height: 20), identifier: "language-de",
+                          label: "Deutsch", maskedTextLength: 8, textUnmasked: true),
+            WireframeNode(id: 3, role: .text, rect: WireframeRect(left: 0, top: 30, width: 100, height: 20),
+                          label: "Jane Doe", maskedTextLength: 8),
+            WireframeNode(id: 4, role: .text, rect: WireframeRect(left: 0, top: 60, width: 100, height: 20), identifier: "language-x",
+                          label: "Geheim", maskedTextLength: 8, textUnmasked: true, blocked: true),
+        ]
+        let snapshot = WireframeSnapshot(timestampMs: 1, viewportWidth: 390, viewportHeight: 844, roots: nodes)
+        let listed = RrwebEncoder(ids: .automatic, unmaskedIdentifiers: .allowList(literals: [], templates: ["language-*"]))
+        let json = String(decoding: try RrwebEncoder.serialize([listed.encodeFullSnapshot(snapshot).event]), as: UTF8.self)
+        #expect(json.contains("\"textContent\":\"Deutsch\""))
+        #expect(!json.contains("Jane Doe") && !json.contains("Geheim"))
+        // no allow-list configured: the flag alone unmasks nothing
+        let plain = RrwebEncoder(ids: .automatic)
+        let plainJSON = String(decoding: try RrwebEncoder.serialize([plain.encodeFullSnapshot(snapshot).event]), as: UTF8.self)
+        #expect(!plainJSON.contains("Deutsch"))
+    }
+
+    @Test func elementIdsMatchesOnlyAllowListEntries() {
+        let policy = ElementIds.allowList(literals: ["a-b"], templates: ["language-*"])
+        #expect(policy.matches("a-b") && policy.matches("language-de") && policy.matches("language-"))
+        #expect(!policy.matches("a-c") && !policy.matches(nil) && !policy.matches(""))
+        #expect(!ElementIds.automatic.matches("a-b") && !ElementIds.none.matches("a-b"))
+    }
+
     @Test func encodesNonBlockedIconsAndMatchesWhitespaceNormalizedSafeLabels() throws {
         let encoder = RrwebEncoder(safeLabels: ["Privacy & Security"], ids: .automatic)
         let snapshot = WireframeSnapshot(

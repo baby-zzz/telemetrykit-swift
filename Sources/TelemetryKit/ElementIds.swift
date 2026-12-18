@@ -31,6 +31,13 @@ public enum ElementIds: Sendable, Equatable {
         }
     }
 
+    /// True when `id` is listed (`.allowList`: a literal or a template match). `.automatic` and `.none` list nothing, so they
+    /// never match: used for allow-lists such as `ReplayConfiguration.unmaskedIdentifiers`.
+    public func matches(_ id: String?) -> Bool {
+        guard let id, !id.isEmpty, case .allowList(let literals, let templates) = self else { return false }
+        return literals.contains(id) || templates.contains { Self.glob($0, matches: id) }
+    }
+
     /// True for an id that looks like a constant (see `.automatic`)
     public static func looksConstant(_ id: String) -> Bool {
         let scalars = Array(id.unicodeScalars)

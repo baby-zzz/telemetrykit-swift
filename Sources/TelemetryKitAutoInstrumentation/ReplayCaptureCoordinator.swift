@@ -73,7 +73,8 @@ enum ReplayCaptureCoordinator {
         throttler.didCapture(at: ProcessInfo.processInfo.systemUptime)
         if let snapshot = WireframeCapture.capture(
             safeLabels: client.configuration.safeLabels,
-            blockedIdentifiers: client.configuration.blockedIdentifiers
+            blockedIdentifiers: client.configuration.blockedIdentifiers,
+            unmaskedIdentifiers: client.configuration.unmaskedIdentifiers
         ) {
             client.recordSnapshot(snapshot)
         }

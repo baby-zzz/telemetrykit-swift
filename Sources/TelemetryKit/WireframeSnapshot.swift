@@ -104,6 +104,9 @@ public struct WireframeNode: Equatable, Hashable, Sendable {
     public var label: String?
     /// Bucketed hint (0, 4, 8, 16) for placeholder bar width when text is masked.
     public var maskedTextLength: Int
+    /// Set by capture when `ReplayConfiguration.unmaskedIdentifiers` covers this node: `label` is then recorded as is (the
+    /// encoder still masks blocked nodes and inputs).
+    public var textUnmasked: Bool
     public var state: Set<NodeState>
     public var blocked: Bool
     public var icon: String?
@@ -111,7 +114,7 @@ public struct WireframeNode: Equatable, Hashable, Sendable {
     public var children: [WireframeNode]
 
     public init(id: Int, role: WireframeRole, rect: WireframeRect, zIndex: Int = 0, identifier: String? = nil,
-                label: String? = nil, maskedTextLength: Int = 0, state: Set<NodeState> = [],
+                label: String? = nil, maskedTextLength: Int = 0, textUnmasked: Bool = false, state: Set<NodeState> = [],
                 blocked: Bool = false, icon: String? = nil, style: WireframeStyle? = nil, children: [WireframeNode] = []) {
         self.id = id
         self.role = role
@@ -119,6 +122,7 @@ public struct WireframeNode: Equatable, Hashable, Sendable {
         self.zIndex = zIndex
         self.identifier = identifier
         self.label = label
+        self.textUnmasked = textUnmasked
         self.maskedTextLength = maskedTextLength
         self.state = state
         self.blocked = blocked
@@ -211,6 +215,7 @@ struct WireframeFingerprint: Hashable, Sendable {
         var identifier: String?
         var label: String?
         var maskedTextLength: Int
+        var textUnmasked: Bool
         var state: Set<NodeState>
         var blocked: Bool
         var icon: String?
@@ -227,6 +232,7 @@ struct WireframeFingerprint: Hashable, Sendable {
             identifier = node.identifier
             label = node.label
             maskedTextLength = WireframeNode.bucketLength(node.maskedTextLength)
+            textUnmasked = node.textUnmasked
             state = node.state
             blocked = node.blocked
             icon = node.icon

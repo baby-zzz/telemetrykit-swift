@@ -27,6 +27,12 @@ public struct ReplayConfiguration: Sendable {
     /// `.allowList(literals:templates:)` (a template match is recorded as the template). `.automatic` is not safe here: it
     /// cannot tell a one-word name (`alert-cry-Nursery`) from a constant.
     public var replayIds: ElementIds = .none
+    /// Identifiers (accessibility identifiers, `telemetryReplay(id:)`) whose text is recorded unmasked: the text of an element
+    /// whose identifier matches, and of its descendants, skips the `safeLabels` check. Constants and `prefix-*` templates
+    /// (`.allowList(literals:templates:)`; `.automatic` and `.none` list nothing). List only fields whose text can never be user
+    /// data (a language's own name, a fixed plan name). Never overrides `blockedIdentifiers` or blocked markers, and text
+    /// input (text fields, text views, secure and search fields) is never unmasked, whatever its id.
+    public var unmaskedIdentifiers: ElementIds = .none
     public var captureInterval: TimeInterval = 0.5
     public var flushDelay: TimeInterval = 10
     public var flushBytes: Int = 64 * 1024
@@ -42,7 +48,8 @@ public struct ReplayConfiguration: Sendable {
 
     public init(ingestURL: URL, optInKey: String = "session_replay_opt_in", optInDefault: Bool = false,
                 accessTokenProvider: @escaping @Sendable () -> String?, safeLabels: Set<String> = [],
-                blockedIdentifiers: Set<String> = [], replayIds: ElementIds = .none, captureInterval: TimeInterval = 0.5,
+                blockedIdentifiers: Set<String> = [], replayIds: ElementIds = .none, unmaskedIdentifiers: ElementIds = .none,
+                captureInterval: TimeInterval = 0.5,
                 flushDelay: TimeInterval = 10, flushBytes: Int = 64 * 1024, maxBufferBytes: Int = 1024 * 1024,
                 defaultTheme: ReplayThemeMode = .system, themeProvider: (@Sendable () -> ReplayTheme?)? = nil,
                 settleDelay: TimeInterval = 0.25, maxSettleWait: TimeInterval = 1.0) {
@@ -53,6 +60,7 @@ public struct ReplayConfiguration: Sendable {
         self.safeLabels = safeLabels
         self.blockedIdentifiers = blockedIdentifiers
         self.replayIds = replayIds
+        self.unmaskedIdentifiers = unmaskedIdentifiers
         self.captureInterval = captureInterval
         self.flushDelay = flushDelay
         self.flushBytes = flushBytes

@@ -217,15 +217,17 @@ public struct RrwebEncoder: Sendable {
     private let blockedIdentifiers: Set<String>
     private let scrub: TelemetryScrub
     private let ids: ElementIds
+    private let unmaskedIdentifiers: ElementIds
 
     /// `ids` decides which node identifiers reach the recording (`data-tk-id`): a listed constant as is, a template match as
     /// the template, everything else `[masked]` (the default `.none` masks all). Masked ids get no `title`.
     public init(safeLabels: Set<String> = [], blockedIdentifiers: Set<String> = [], scrub: TelemetryScrub = .default,
-                ids: ElementIds = .none) {
+                ids: ElementIds = .none, unmaskedIdentifiers: ElementIds = .none) {
         self.safeLabels = safeLabels
         self.blockedIdentifiers = blockedIdentifiers
         self.scrub = scrub
         self.ids = ids
+        self.unmaskedIdentifiers = unmaskedIdentifiers
     }
 
     /// Encodes a `Meta` (`type: 4`) event for the viewport and optional screen name.
@@ -333,7 +335,10 @@ public struct RrwebEncoder: Sendable {
     private func resolveText(for node: WireframeNode) -> String? {
         if let label = node.label, !label.isEmpty {
             let normalized = label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if (safeLabels.contains(label) || (!normalized.isEmpty && safeLabels.contains(normalized))),
+            // capture marks a node unmasked only under a matching identifier; the encoder honors it only when the app configured
+            // an allow-list at all (blocked nodes and inputs never reach here)
+            let unmasked = node.textUnmasked && unmaskedIdentifiers != .none && unmaskedIdentifiers != .automatic
+            if (unmasked || safeLabels.contains(label) || (!normalized.isEmpty && safeLabels.contains(normalized))),
                !ReplayTripwire.containsForbiddenContent(label) {
                 return label
             }

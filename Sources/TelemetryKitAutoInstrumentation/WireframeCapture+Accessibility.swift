@@ -57,12 +57,30 @@ extension WireframeCapture {
         var isHeading: Bool
         var blocked: Bool
         var inferredIcon: String?
-        var text: (label: String?, maskedLength: Int)?
+        var text: (label: String?, maskedLength: Int, unmasked: Bool)?
+    }
+
+    /// A text field, text editor, secure or search field as accessibility reports it: its text is never unmasked.
+    static func isTextEntryElement(_ element: NSObject) -> Bool {
+        if element.accessibilityTraits.contains(.searchField) || element.accessibilityTraits.contains(.keyboardKey) { return true }
+        let className = String(describing: type(of: element))
+        return ["TextField", "TextEditor", "TextView", "TextInput", "SearchField", "SecureField"].contains { className.contains($0) }
     }
 
     static func mergeAccessibilityElements(_ elements: [NSObject], in window: UIWindow, clipRect: CGRect,
                                            context: CaptureContext, into entries: inout [WireframeNode],
                                            nextZIndex: inout Int, nextID: inout Int) {
+        // elements whose own identifier is unmasked cover the text of their frame (a row's identifier covers its Text)
+        var context = context
+        if context.unmaskedIdentifiers != .none {
+            for element in elements where !isTextEntryElement(element) {
+                guard let raw = (element as? UIAccessibilityIdentification)?.accessibilityIdentifier, !raw.isEmpty,
+                      !context.blockedIdentifiers.contains(raw), !context.blockedIdentifiers.contains(TelemetryScrub.default.text(raw)),
+                      context.unmaskedIdentifiers.matches(TelemetryScrub.default.text(raw)) else { continue }
+                let rect = accessibilityRect(of: element, in: window)
+                if !rect.isNull, !rect.isEmpty, rect.width.isFinite, rect.height.isFinite { context.unmaskRects.append(rect) }
+            }
+        }
         for element in elements {
             let cgRect = accessibilityRect(of: element, in: window)
             guard !cgRect.isNull, !cgRect.isEmpty,
@@ -114,7 +132,8 @@ extension WireframeCapture {
         let blockedByID = (rawIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
             || (scrubbedIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
         let rawLabel = element.accessibilityLabel.flatMap { $0.isEmpty ? nil : $0 }
-        let textResult = rawLabel.map { classifyText($0, safeLabels: context.safeLabels) }
+        let textUnmasked = !blockedByID && !isTextEntryElement(element) && context.isTextUnmasked(in: cgRect)
+        let textResult = rawLabel.map { classifyText($0, safeLabels: context.safeLabels, unmasked: textUnmasked) }
 
         let role: WireframeRole
         if blockedByID {
@@ -180,6 +199,7 @@ extension WireframeCapture {
             entries[existingIndex].blocked = true
             entries[existingIndex].label = nil
             entries[existingIndex].maskedTextLength = 0
+            entries[existingIndex].textUnmasked = false
             entries[existingIndex].icon = nil
             return
         }
@@ -211,6 +231,7 @@ extension WireframeCapture {
             if let textResult = candidate.text {
                 entries[existingIndex].label = textResult.label
                 entries[existingIndex].maskedTextLength = textResult.maskedLength
+                entries[existingIndex].textUnmasked = textResult.unmasked
             }
         } else if entries[existingIndex].role == .container, candidate.role == .button {
             entries[existingIndex].role = .button
@@ -220,6 +241,7 @@ extension WireframeCapture {
             if !hasChildText, let textResult = candidate.text {
                 entries[existingIndex].label = textResult.label
                 entries[existingIndex].maskedTextLength = textResult.maskedLength
+                entries[existingIndex].textUnmasked = textResult.unmasked
             }
         }
     }
@@ -270,6 +292,7 @@ extension WireframeCapture {
             identifier: candidate.scrubbedIdentifier,
             label: blocked ? nil : candidate.text?.label,
             maskedTextLength: blocked ? 0 : (candidate.text?.maskedLength ?? 0),
+            textUnmasked: !blocked && (candidate.text?.unmasked ?? false),
             state: candidate.state,
             blocked: blocked,
             icon: nodeIcon,

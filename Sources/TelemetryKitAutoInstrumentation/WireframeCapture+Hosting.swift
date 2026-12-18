@@ -14,6 +14,17 @@ extension WireframeCapture {
                                        nextID: inout Int, claimedMarkers: inout Set<Int>) -> [WireframeNode] {
         var entries: [WireframeNode] = []
         var visitedSubviews: Set<ObjectIdentifier> = []
+        var context = context
+        #if canImport(SwiftUI)
+        // an unblocked marker whose id is unmasked covers the text drawn inside its frame
+        if context.unmaskedIdentifiers != .none {
+            for marker in ReplayMarkerRegistry.entries(in: window, under: view, excluding: claimedMarkers)
+            where !marker.blocked && context.unmaskedIdentifiers.matches(marker.identifier)
+                && !(marker.identifier.map { context.blockedIdentifiers.contains($0) } ?? false) {
+                context.unmaskRects.append(CGRect(x: marker.rect.left, y: marker.rect.top, width: marker.rect.width, height: marker.rect.height))
+            }
+        }
+        #endif
 
         walkHostingSublayers(
             of: view.layer,

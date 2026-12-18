@@ -12,6 +12,7 @@ public enum WireframeCapture {
         var state: Set<NodeState>
         var label: String?
         var maskedTextLength: Int
+        var textUnmasked: Bool = false
         var blocked: Bool
         var icon: String? = nil
         var style: WireframeStyle?
@@ -21,25 +22,37 @@ public enum WireframeCapture {
     struct CaptureContext {
         var safeLabels: Set<String>
         var blockedIdentifiers: Set<String>
+        /// `ReplayConfiguration.unmaskedIdentifiers`: text under a matching identifier skips the safe-labels check.
+        var unmaskedIdentifiers: ElementIds = .none
+        /// True below a UIKit view whose identifier matched `unmaskedIdentifiers`.
+        var unmasked: Bool = false
+        /// Window-space frames of SwiftUI markers and accessibility elements whose identifier matched.
+        var unmaskRects: [CGRect] = []
         var insideBarBackground: Bool = false
         var activeTabBar: UITabBar?
         var activeTabLensRect: CGRect?
         var inSelectedTabContent: Bool = false
+
+        /// True when text drawn in `rect` is covered by an unmasked identifier (never for text input: callers skip those).
+        func isTextUnmasked(in rect: CGRect) -> Bool {
+            if unmasked { return true }
+            return unmaskRects.contains { $0.insetBy(dx: -2, dy: -2).contains(rect) }
+        }
     }
 
     /// Captures all visible windows of the active foreground `UIWindowScene`.
     public static func capture(safeLabels: Set<String> = [], blockedIdentifiers: Set<String> = [],
-                               screenName: String? = nil) -> WireframeSnapshot? {
+                               unmaskedIdentifiers: ElementIds = .none, screenName: String? = nil) -> WireframeSnapshot? {
         let windows = activeWindows()
         guard !windows.isEmpty else { return nil }
         let timestampMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
         return capture(windows: windows, safeLabels: safeLabels, blockedIdentifiers: blockedIdentifiers,
-                       screenName: screenName, timestampMs: timestampMs)
+                       unmaskedIdentifiers: unmaskedIdentifiers, screenName: screenName, timestampMs: timestampMs)
     }
 
     /// Captures a snapshot from an explicit list of windows (testable without an active scene).
     static func capture(windows: [UIWindow], safeLabels: Set<String> = [], blockedIdentifiers: Set<String> = [],
-                        screenName: String? = nil, timestampMs: Int64 = Int64((Date().timeIntervalSince1970 * 1000).rounded())) -> WireframeSnapshot? {
+                        unmaskedIdentifiers: ElementIds = .none, screenName: String? = nil, timestampMs: Int64 = Int64((Date().timeIntervalSince1970 * 1000).rounded())) -> WireframeSnapshot? {
         let visible = windows
             .filter { !$0.isHidden && $0.alpha > 0.01 && !$0.bounds.isEmpty }
             .sorted { $0.windowLevel.rawValue < $1.windowLevel.rawValue }
@@ -56,7 +69,8 @@ public enum WireframeCapture {
             var claimedMarkers: Set<Int> = []
             var nextZIndex = index * 1000
             let windowRole = rootRole(for: window)
-            let context = CaptureContext(safeLabels: safeLabels, blockedIdentifiers: blockedIdentifiers)
+            let context = CaptureContext(safeLabels: safeLabels, blockedIdentifiers: blockedIdentifiers,
+                                         unmaskedIdentifiers: unmaskedIdentifiers)
             let captured = captureView(
                 window,
                 in: window,
@@ -155,19 +169,22 @@ public enum WireframeCapture {
         let blockedByID = (rawIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
             || (scrubbedIdentifier.map { context.blockedIdentifiers.contains($0) } ?? false)
 
+        var viewContext = context
+        if !blockedByID, context.unmaskedIdentifiers.matches(scrubbedIdentifier) { viewContext.unmasked = true }
+
         var info = applyOcclusion(to: view, classification: classifyView(
             view,
             cgRect: cgRect,
             forcedRole: forcedRole,
             rawIdentifier: rawIdentifier,
             blockedByID: blockedByID,
-            context: context
+            context: viewContext
         ))
         if !info.blocked, let stated = view.replayIconKey { info.icon = stated }
         var children: [WireframeNode] = []
         if info.shouldRecurse {
             let childClip = view.clipsToBounds ? cgRect.intersection(clipRect) : clipRect
-            var childContext = context
+            var childContext = viewContext
             if isBarBackground(view) {
                 childContext.insideBarBackground = true
             }
@@ -240,6 +257,7 @@ public enum WireframeCapture {
                 identifier: scrubbedIdentifier,
                 label: info.label,
                 maskedTextLength: info.maskedTextLength,
+                textUnmasked: info.textUnmasked && !info.blocked,
                 state: info.state,
                 blocked: info.blocked,
                 icon: info.blocked ? nil : info.icon,
@@ -350,20 +368,20 @@ public enum WireframeCapture {
             if !button.isEnabled { state.insert(.disabled) }
             if button.isSelected { state.insert(.selected) }
             let rawTitle = buttonTitle(button)
-            let text = rawTitle.map { classifyText($0, safeLabels: context.safeLabels) }
+            let text = rawTitle.map { classifyText($0, safeLabels: context.safeLabels, unmasked: context.isTextUnmasked(in: cgRect)) }
             let style = extractStyle(for: view, role: .button, blocked: false)
             let icon = (rawTitle == nil && cgRect.width <= 64 && cgRect.height <= 56)
                 ? inferIconKey(identifier: rawIdentifier, label: button.accessibilityLabel)
                 : nil
             return Classification(role: .button, state: state, label: text?.label, maskedTextLength: text?.maskedLength ?? 0,
-                                  blocked: false, icon: icon, style: style, shouldRecurse: true)
+                                  textUnmasked: text?.unmasked ?? false, blocked: false, icon: icon, style: style, shouldRecurse: true)
         }
         if let labelView = view as? UILabel {
             if !labelView.isEnabled { state.insert(.disabled) }
-            let text = labelView.text.map { classifyText($0, safeLabels: context.safeLabels) }
+            let text = labelView.text.map { classifyText($0, safeLabels: context.safeLabels, unmasked: context.isTextUnmasked(in: cgRect)) }
             let style = extractStyle(for: view, role: .text, blocked: false)
             return Classification(role: .text, state: state, label: text?.label, maskedTextLength: text?.maskedLength ?? 0,
-                                  blocked: false, style: style, shouldRecurse: false)
+                                  textUnmasked: text?.unmasked ?? false, blocked: false, style: style, shouldRecurse: false)
         }
         return nil
     }

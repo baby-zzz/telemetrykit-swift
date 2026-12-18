@@ -569,6 +569,154 @@ struct ReplayCompanionTests {
         #expect(built.first?.role == .radio && built.first?.state == [.checked, .selected])
     }
 
+    // MARK: - unmaskedIdentifiers
+
+    @MainActor
+    @Test func unmaskedIdentifierUnmasksUIKitTextAndDescendantsButNotOthers() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        let row = UIView(frame: CGRect(x: 0, y: 100, width: 390, height: 44))
+        row.accessibilityIdentifier = "language-de"
+        let own = UILabel(frame: CGRect(x: 8, y: 8, width: 200, height: 24))
+        own.text = "Deutsch"
+        row.addSubview(own)
+        let other = UILabel(frame: CGRect(x: 0, y: 200, width: 200, height: 24))
+        other.text = "Jane Doe"
+        let otherRow = UIView(frame: CGRect(x: 0, y: 300, width: 390, height: 44))
+        otherRow.accessibilityIdentifier = "profile-name"
+        let otherLabel = UILabel(frame: CGRect(x: 8, y: 8, width: 200, height: 24))
+        otherLabel.text = "Maria"
+        otherRow.addSubview(otherLabel)
+        [row, other, otherRow].forEach(window.addSubview)
+
+        let policy = ElementIds.allowList(literals: [], templates: ["language-*"])
+        let snapshot = try #require(WireframeCapture.capture(windows: [window], unmaskedIdentifiers: policy, timestampMs: 1))
+        let nodes = flattenNodes(snapshot.roots)
+        let deutsch = try #require(nodes.first { $0.role == .text && $0.label == "Deutsch" })
+        #expect(deutsch.textUnmasked && deutsch.maskedTextLength == 0)
+        let jane = try #require(nodes.first { $0.role == .text && $0.rect.top == 200 })
+        #expect(jane.label == nil && !jane.textUnmasked)
+        let maria = try #require(nodes.first { $0.role == .text && $0.rect.top == 308 })
+        #expect(maria.label == nil && !maria.textUnmasked)
+
+        // without the option the same view stays masked
+        let plain = try #require(WireframeCapture.capture(windows: [window], timestampMs: 2))
+        #expect(flattenNodes(plain.roots).first { $0.rect.top == 108 }?.label == nil)
+    }
+
+    @MainActor
+    @Test func blockedAlwaysWinsAndTextInputIsNeverUnmasked() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        let blockedRow = UIView(frame: CGRect(x: 0, y: 100, width: 390, height: 44))
+        blockedRow.accessibilityIdentifier = "language-secret"
+        let blockedLabel = UILabel(frame: CGRect(x: 8, y: 8, width: 200, height: 24))
+        blockedLabel.text = "Geheim"
+        blockedRow.addSubview(blockedLabel)
+        let field = UITextField(frame: CGRect(x: 0, y: 200, width: 300, height: 40))
+        field.accessibilityIdentifier = "language-field"
+        field.text = "typed secret"
+        let secure = UITextField(frame: CGRect(x: 0, y: 260, width: 300, height: 40))
+        secure.accessibilityIdentifier = "language-secure"
+        secure.isSecureTextEntry = true
+        secure.text = "hunter2"
+        let textView = UITextView(frame: CGRect(x: 0, y: 320, width: 300, height: 60))
+        textView.accessibilityIdentifier = "language-notes"
+        textView.text = "private notes"
+        [blockedRow, field, secure, textView].forEach(window.addSubview)
+
+        let snapshot = try #require(WireframeCapture.capture(
+            windows: [window], blockedIdentifiers: ["language-secret"],
+            unmaskedIdentifiers: .allowList(literals: [], templates: ["language-*"]), timestampMs: 1))
+        let nodes = flattenNodes(snapshot.roots)
+        let blocked = try #require(nodes.first { $0.identifier == "language-secret" })
+        #expect(blocked.blocked && blocked.children.isEmpty && blocked.label == nil && !blocked.textUnmasked)
+        #expect(!nodes.contains { $0.label == "Geheim" })
+        let inputs = nodes.filter { $0.role == .input }
+        #expect(inputs.count == 3)
+        #expect(inputs.allSatisfy { $0.label == nil && !$0.textUnmasked && $0.children.isEmpty })
+
+        // the encoder keeps a blocked node and an input masked even when the node claims its text is unmasked
+        let encoder = RrwebEncoder(blockedIdentifiers: ["language-secret"], ids: .automatic,
+                                   unmaskedIdentifiers: .allowList(literals: [], templates: ["language-*"]))
+        let json = String(decoding: try RrwebEncoder.serialize([encoder.encodeFullSnapshot(snapshot).event]), as: UTF8.self)
+        #expect(!json.contains("typed secret") && !json.contains("hunter2") && !json.contains("private notes") && !json.contains("Geheim"))
+    }
+
+    /// SwiftUI rows reach capture as accessibility elements (the Simulator exposes none without an accessibility client, so the
+    /// merge step is driven with elements here) and as `telemetryReplay` markers, whose frames arrive as `unmaskRects`.
+    @MainActor
+    @Test func accessibilityElementsAndMarkerFramesUnmaskTheirText() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        func element(_ label: String, id: String?, y: CGFloat, traits: UIAccessibilityTraits = .staticText) -> UIAccessibilityElement {
+            let item = UIAccessibilityElement(accessibilityContainer: window)
+            item.isAccessibilityElement = true
+            item.accessibilityLabel = label
+            item.accessibilityIdentifier = id
+            item.accessibilityTraits = traits
+            item.accessibilityFrame = CGRect(x: 16, y: y, width: 200, height: 30)
+            return item
+        }
+        let elements = [
+            element("Deutsch", id: "language-de", y: 100),
+            element("Jane Doe", id: "account-name", y: 200),
+            element("Geheim", id: "language-secret", y: 300),
+            element("typed secret", id: "language-field", y: 400, traits: .searchField),
+            element("Marker text", id: nil, y: 500),
+            element("Outside marker", id: nil, y: 600),
+        ]
+        var context = WireframeCapture.CaptureContext(safeLabels: [], blockedIdentifiers: ["language-secret"],
+                                                      unmaskedIdentifiers: .allowList(literals: [], templates: ["language-*"]))
+        context.unmaskRects = [CGRect(x: 0, y: 490, width: 390, height: 50)] // a matched `telemetryReplay(id: "language-fr")` row
+        var entries: [WireframeNode] = []
+        var z = 0, nextID = 1
+        WireframeCapture.mergeAccessibilityElements(elements, in: window, clipRect: window.bounds, context: context,
+                                                    into: &entries, nextZIndex: &z, nextID: &nextID)
+        func node(_ top: Double) throws -> WireframeNode { try #require(entries.first { $0.rect.top == top }) }
+        let deutsch = try node(100)
+        #expect(deutsch.label == "Deutsch" && deutsch.textUnmasked && deutsch.maskedTextLength == 0)
+        let jane = try node(200)
+        #expect(jane.label == nil && !jane.textUnmasked && jane.maskedTextLength > 0)
+        let blocked = try node(300)
+        #expect(blocked.blocked && blocked.label == nil && !blocked.textUnmasked)
+        let search = try node(400)
+        #expect(search.label == nil && !search.textUnmasked)
+        let marker = try node(500)
+        #expect(marker.label == "Marker text" && marker.textUnmasked)
+        let outside = try node(600)
+        #expect(outside.label == nil && !outside.textUnmasked)
+    }
+
+    #if canImport(SwiftUI)
+    @MainActor
+    @Test func hostedMarkersWithUnmaskedIdsCaptureWithoutUnmaskingBlockedOnes() throws {
+        struct Rows: View {
+            var body: some View {
+                VStack(spacing: 12) {
+                    HStack { Text("Français") }.frame(maxWidth: .infinity, minHeight: 44)
+                        .telemetryReplay(.radio, id: "language-fr", checked: false)
+                    HStack { Text("Geheim") }.frame(maxWidth: .infinity, minHeight: 44)
+                        .telemetryReplay(.radio, id: "language-blocked", blocked: true)
+                }
+                .frame(width: 300)
+            }
+        }
+        let host = UIHostingController(rootView: Rows())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.frame = window.bounds
+        host.view.layoutIfNeeded()
+        let snapshot = try #require(WireframeCapture.capture(
+            windows: [window], unmaskedIdentifiers: .allowList(literals: [], templates: ["language-*"]), timestampMs: 1))
+        let nodes = flattenNodes(snapshot.roots)
+        #expect(nodes.contains { $0.identifier == "language-fr" && $0.role == .radio && !$0.blocked })
+        #expect(nodes.contains { $0.identifier == "language-blocked" && $0.blocked && $0.label == nil && !$0.textUnmasked })
+        #expect(!nodes.contains { $0.label == "Geheim" })
+    }
+    #endif
+
     @MainActor
     @Test func swiftUIMarkerCheckedReachesTheCapturedRow() throws {
         #if canImport(SwiftUI)

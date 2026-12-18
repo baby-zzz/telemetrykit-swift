@@ -245,6 +245,25 @@ ReplayConfiguration(ingestURL: url, accessTokenProvider: { token },
 // reuse the taps' policy: replayIds: tapIds (TapIds is ElementIds)
 ```
 
+### Unmasking text of fixed fields
+
+Some text is not a dictionary string yet can never be user data, such as the Language page's rows showing each language's own
+name (`Deutsch`). Instead of listing every such string in `safeLabels`, list the fields:
+`ReplayConfiguration.unmaskedIdentifiers` is an `ElementIds` (same type and matching as `replayIds`; `.none` by default):
+
+```swift
+ReplayConfiguration(ingestURL: url, accessTokenProvider: { token },
+                    unmaskedIdentifiers: .allowList(literals: ["plan-name"], templates: ["language-*"]))
+// Text(language.nativeName).accessibilityIdentifier("language-de")
+// or HStack { Text(...) }.telemetryReplay(.radio, id: "language-de", checked: isSelected)
+```
+
+The text of an element whose accessibility identifier (or `telemetryReplay` id) matches, and of its descendants, is recorded
+as written. List only fields whose text can never be user data. Rules: `blockedIdentifiers` and `blocked: true` markers always
+win, text input (`UITextField`, `UITextView`, secure and search fields, SwiftUI `TextField`, `SecureField`, `TextEditor`) is
+never unmasked whatever its id, and `.automatic` and `.none` list nothing. A SwiftUI `Text` is read from accessibility, so
+put the identifier on the `Text` or on a container that has a `telemetryReplay` marker with that id.
+
 The screen name in the `Meta` event must look like a constant too, else it is `app://main`. Free text never reaches a
 recording: labels and values stay masked unless listed in `safeLabels`, icon keys come from a closed list or are stated by
 the app.
