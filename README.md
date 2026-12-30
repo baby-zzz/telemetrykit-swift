@@ -182,6 +182,12 @@ SwiftUI apps call `TelemetryViews.changed("monitor")` for finer names (a constan
 **Precedence:** once your app has called `changed(_:)`, the automatic names stop; repeated calls with the same name record
 one event.
 
+### Gestures in a replay
+
+With session replay on, every finger's way is recorded on iOS: swipes, drags, scrolls, long presses and gestures with several
+fingers (positions and times only, thinned out). Touches on the keyboard are left out, and a finger that comes down on a text
+field is not followed.
+
 ### Taps
 
 No per-button code: the observer recognises a tap (one finger, began to ended, under 10 pt movement, under 0.5 s),
@@ -295,6 +301,8 @@ Button { TelemetryTaps.record("start"); start() } label: { Text(title) }
   the replay shows only what is declared inside it. Without it, the views of the screen beneath show through.
 - **Text** is masked by the same rules as elsewhere: shown only when it is listed in `safeLabels`.
 - **Taps** are recorded where the app calls `TelemetryTaps.record(_:)`; no gesture is added to the view.
+- **Drags** are recorded from a `DragGesture(coordinateSpace: .global)` the app handles anyway: `TelemetryDrags.changed(from: value.startLocation, to: value.location)`
+  in `onChanged`, `TelemetryDrags.ended(at: value.location)` in `onEnded`. Scrolling and the system's own swipes cannot be seen.
 - **Screens** are named with `TelemetryViews.changed(_:)`.
 - **Device.** The session says `formFactor: "watch"` and `screenShape: "square"`, so the player draws a watch.
 

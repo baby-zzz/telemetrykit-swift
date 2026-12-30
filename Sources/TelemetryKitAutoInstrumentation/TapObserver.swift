@@ -19,6 +19,7 @@ struct TapTarget: Equatable {
 enum TapObserver {
     private static var installed = false
     private static var recognizer = TapRecognizer()
+    private static var paths = TouchPaths()
     static var ids: TapIds = .automatic
     private static var recordTaps = true
     private static var replayEnabled = false
@@ -52,16 +53,31 @@ enum TapObserver {
             }
             guard let window = touch.window else { continue }
             let point = touch.location(in: window)
-            if replayEnabled, phase == .ended {
-                ReplayCaptureCoordinator.handleTouchEnded(at: point)
-            }
-            guard recordTaps else { continue }
-            guard let tap = recognizer.handle(id: ObjectIdentifier(touch).hashValue, phase: phase, x: Double(point.x), y: Double(point.y), time: touch.timestamp)
-            else { continue }
+            let id = ObjectIdentifier(touch).hashValue
+            let tap = recognizer.handle(id: id, phase: phase, x: Double(point.x), y: Double(point.y), time: touch.timestamp)
+            if replayEnabled { replay(id: id, phase: phase, point: point, uptime: touch.timestamp, tap: tap != nil, in: window) }
+            guard recordTaps, let tap else { continue }
             guard let target = target(in: window, at: CGPoint(x: tap.x, y: tap.y)) else { continue }
             Telemetry.event("click", ["element_id": ids.resolve(target.id), "element_tag": target.tag, "element_class": target.window])
         }
     }
+
+    private static func replay(id: Int, phase: TapRecognizer.Phase, point: CGPoint, uptime: Double, tap: Bool, in window: UIWindow) {
+        // Where a finger goes on a keyboard is what it types
+        guard !isKeyboard(windowClass: NSStringFromClass(type(of: window))) else { return }
+        let age = max(0, ProcessInfo.processInfo.systemUptime - uptime)
+        let at = WireframeTouchPoint(timestampMs: Int64(((Date().timeIntervalSince1970 - age) * 1000).rounded()), x: Double(point.x), y: Double(point.y))
+        let events: [WireframePointerEvent]
+        switch phase {
+        case .began: events = paths.began(id: id, at: at, hidden: TelemetryReplay.client?.isInput(x: at.x, y: at.y) ?? false)
+        case .moved: events = paths.moved(id: id, to: at)
+        case .ended: events = paths.ended(id: id, at: at, tap: tap)
+        case .cancelled: events = paths.cancelled(id: id, at: at)
+        }
+        ReplayCaptureCoordinator.handlePointers(events, finished: phase == .ended)
+    }
+
+    static func isKeyboard(windowClass name: String) -> Bool { name.contains("Keyboard") || name.contains("UITextEffectsWindow") }
 
     static func target(in window: UIWindow, at point: CGPoint) -> TapTarget? {
         if let marker = TapMarkerRegistry.marker(in: window, at: point) {

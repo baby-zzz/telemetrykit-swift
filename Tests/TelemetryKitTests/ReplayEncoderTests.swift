@@ -364,6 +364,27 @@ struct ReplayEncoderTests {
         }
     }
 
+    @Test func fingersAreEncodedAsRrwebTouchEventsWithTheirNumber() throws {
+        let encoder = RrwebEncoder()
+        let path = WireframePointerEvent(pointer: 1, path: [WireframeTouchPoint(timestampMs: 1000, x: 10.04, y: 20), WireframeTouchPoint(timestampMs: 1050, x: 30, y: 40)])
+        let move = try #require(encoder.encodePointer(path, nodeID: 7))
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(move)) as? [String: Any])
+        #expect(json["type"] as? Int == 3 && json["timestamp"] as? Int == 1050)
+        let data = try #require(json["data"] as? [String: Any])
+        #expect(data["source"] as? Int == 6 && data["pointer"] as? Int == 1)
+        let positions = try #require(data["positions"] as? [[String: Double]])
+        #expect(positions == [["x": 10, "y": 20, "id": 7, "timeOffset": -50], ["x": 30, "y": 40, "id": 7, "timeOffset": 0]])
+        #expect(encoder.encodePointer(WireframePointerEvent(pointer: 0, path: []), nodeID: 7) == nil)
+
+        let point = WireframeTouchPoint(timestampMs: 5, x: 1, y: 2)
+        for (action, type) in [(WireframePointerEvent.Action.start, 7), (.click, 2), (.end, 9), (.cancel, 10)] {
+            let event = try #require(encoder.encodePointer(WireframePointerEvent(pointer: 0, action: action, point: point), nodeID: 3))
+            #expect(event.data == .touch(type: type, id: 3, x: 1, y: 2, pointer: 0))
+            #expect(try JSONDecoder().decode(RrwebEvent.self, from: JSONEncoder().encode(event)) == event)
+        }
+        #expect(try JSONDecoder().decode(RrwebEvent.self, from: JSONEncoder().encode(move)) == move)
+    }
+
     @Test func tripwireRejectsTokensMediaAndCustomPluginEvents() {
         let valid = "[{\"type\":4,\"timestamp\":1,\"data\":{\"href\":\"app://home\",\"width\":390,\"height\":844}}]"
         #expect(ReplayTripwire.isValidChunkJSON(valid))

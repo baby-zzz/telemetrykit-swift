@@ -170,6 +170,12 @@ public struct WireframeSnapshot: Equatable, Hashable, Sendable {
         return nil
     }
 
+    /// Whether any text field is there, also one with something else drawn above it
+    func hasInput(x: Double, y: Double) -> Bool {
+        func has(_ node: WireframeNode) -> Bool { (node.role == .input && node.rect.contains(x: x, y: y)) || node.children.contains(where: has) }
+        return roots.contains(where: has)
+    }
+
     private static func hitTest(node: WireframeNode, x: Double, y: Double) -> WireframeNode? {
         guard node.rect.contains(x: x, y: y) else { return nil }
         for child in node.children.sorted(by: { $0.zIndex > $1.zIndex }) {

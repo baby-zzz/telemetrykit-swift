@@ -272,6 +272,21 @@ struct ReplayCompanionTests {
         #expect(capturedButton.style?.cornerRadius == 8)
     }
 
+    private final class FakeKeyboardWindow: UIWindow {}
+
+    @MainActor
+    @Test func theKeyboardsWindowDoesNotCoverTheScreen() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        window.isHidden = false
+        let keyboard = FakeKeyboardWindow(frame: window.frame)
+        keyboard.windowLevel = UIWindow.Level(10_000_001)
+        keyboard.isHidden = false
+        let snapshot = try #require(WireframeCapture.capture(windows: [window, keyboard], timestampMs: 1000))
+        #expect(!snapshot.roots.contains { $0.role == .dialog })
+        #expect(TapObserver.isKeyboard(windowClass: "UITextEffectsWindow"))
+        #expect(!TapObserver.isKeyboard(windowClass: "UIWindow"))
+    }
+
     @MainActor
     @Test func detectsThemeFromRootViewControllerThenWindow() throws {
         #expect(WireframeCapture.theme(for: .dark) == .dark)

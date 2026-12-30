@@ -15,6 +15,46 @@ public struct WireframeTouch: Equatable, Sendable {
     }
 }
 
+/// Where a finger was, and when
+public struct WireframeTouchPoint: Equatable, Sendable {
+    public var timestampMs: Int64
+    public var x: Double
+    public var y: Double
+
+    public init(timestampMs: Int64, x: Double, y: Double) {
+        self.timestampMs = timestampMs
+        self.x = x.isFinite ? x : 0
+        self.y = y.isFinite ? y : 0
+    }
+}
+
+/// One finger's part in a gesture: it came down, moved along a path, was lifted. `pointer` tells fingers apart that are down
+/// together (0 for the first).
+public struct WireframePointerEvent: Equatable, Sendable {
+    public enum Action: Equatable, Sendable {
+        case start, move, end, cancel
+        /// The gesture was a tap
+        case click
+    }
+
+    public var pointer: Int
+    public var action: Action
+    /// The path of `move`, oldest first; one point otherwise
+    public var points: [WireframeTouchPoint]
+
+    public init(pointer: Int, action: Action, point: WireframeTouchPoint) {
+        self.pointer = pointer
+        self.action = action
+        points = [point]
+    }
+
+    public init(pointer: Int, path: [WireframeTouchPoint]) {
+        self.pointer = pointer
+        action = .move
+        points = path
+    }
+}
+
 /// Client-side mirror of `infra/monitoring/session-replay/lib.js` tripwires.
 public enum ReplayTripwire {
     private static let patterns: [NSRegularExpression] = {
@@ -89,6 +129,18 @@ public struct RrwebEvent: Codable, Equatable, Sendable {
         case meta(href: String, width: Int, height: Int)
         case fullSnapshot(node: RrwebNode, initialOffset: Offset)
         case mouseInteraction(source: Int, type: Int, id: Int, x: Double, y: Double, pointerType: Int)
+        /// A finger's start, end or tap (`source: 2`), with the finger's number
+        case touch(type: Int, id: Int, x: Double, y: Double, pointer: Int)
+        /// A finger's path (`source: 6`)
+        case touchMove(positions: [TouchPosition], pointer: Int)
+    }
+
+    public struct TouchPosition: Codable, Equatable, Sendable {
+        public var x: Double
+        public var y: Double
+        public var id: Int
+        /// Milliseconds before the event's time, 0 or negative
+        public var timeOffset: Int64
     }
 
     public var type: Int
@@ -117,6 +169,17 @@ public struct RrwebEvent: Codable, Equatable, Sendable {
         var x: Double
         var y: Double
         var pointerType: Int
+        var pointer: Int?
+    }
+
+    private struct TouchMoveCoding: Codable {
+        var source: Int
+        var positions: [TouchPosition]
+        var pointer: Int
+    }
+
+    private struct SourceCoding: Codable {
+        var source: Int
     }
 
     public init(type: Int, timestamp: Int64, data: EventData) {
@@ -137,7 +200,16 @@ public struct RrwebEvent: Codable, Equatable, Sendable {
             let full = try container.decode(FullSnapshotCoding.self, forKey: .data)
             data = .fullSnapshot(node: full.node, initialOffset: full.initialOffset)
         case 3:
+            if try container.decode(SourceCoding.self, forKey: .data).source == 6 {
+                let move = try container.decode(TouchMoveCoding.self, forKey: .data)
+                data = .touchMove(positions: move.positions, pointer: move.pointer)
+                return
+            }
             let mouse = try container.decode(MouseInteractionCoding.self, forKey: .data)
+            if let pointer = mouse.pointer {
+                data = .touch(type: mouse.type, id: mouse.id, x: mouse.x, y: mouse.y, pointer: pointer)
+                return
+            }
             data = .mouseInteraction(source: mouse.source, type: mouse.type, id: mouse.id, x: mouse.x, y: mouse.y, pointerType: mouse.pointerType)
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: container, debugDescription: "Unsupported rrweb event type \(type)")
@@ -156,6 +228,11 @@ public struct RrwebEvent: Codable, Equatable, Sendable {
         case let .mouseInteraction(source, interactionType, id, x, y, pointerType):
             try container.encode(MouseInteractionCoding(source: source, type: interactionType, id: id, x: x, y: y, pointerType: pointerType),
                                  forKey: .data)
+        case let .touch(interactionType, id, x, y, pointer):
+            try container.encode(MouseInteractionCoding(source: 2, type: interactionType, id: id, x: x, y: y, pointerType: 2, pointer: pointer),
+                                 forKey: .data)
+        case let .touchMove(positions, pointer):
+            try container.encode(TouchMoveCoding(source: 6, positions: positions, pointer: pointer), forKey: .data)
         }
     }
 }
@@ -270,6 +347,27 @@ public struct RrwebEncoder: Sendable {
             RrwebEvent(type: 3, timestamp: touch.timestampMs,
                        data: .mouseInteraction(source: 2, type: 9, id: domID, x: touch.x, y: touch.y, pointerType: 2)),
         ]
+    }
+
+    /// Encodes a finger's event into the standard `rrweb` one (`TouchStart`, `TouchEnd`, `TouchCancel`, `Click` or `TouchMove`)
+    /// plus `pointer`, the finger's number. Nil for a path without points.
+    public func encodePointer(_ event: WireframePointerEvent, nodeID: Int) -> RrwebEvent? {
+        guard let point = event.points.last else { return nil }
+        let round = { (value: Double) in (value * 10).rounded() / 10 }
+        let type: Int
+        switch event.action {
+        case .move:
+            let positions = event.points.map {
+                RrwebEvent.TouchPosition(x: round($0.x), y: round($0.y), id: nodeID, timeOffset: $0.timestampMs - point.timestampMs)
+            }
+            return RrwebEvent(type: 3, timestamp: point.timestampMs, data: .touchMove(positions: positions, pointer: event.pointer))
+        case .start: type = 7
+        case .click: type = 2
+        case .end: type = 9
+        case .cancel: type = 10
+        }
+        return RrwebEvent(type: 3, timestamp: point.timestampMs,
+                          data: .touch(type: type, id: nodeID, x: round(point.x), y: round(point.y), pointer: event.pointer))
     }
 
     /// Encodes an array of `RrwebEvent`s to UTF-8 JSON bytes.

@@ -265,12 +265,36 @@ public final class ReplayClient: @unchecked Sendable {
 
     /// Encodes and buffers touch interactions against the latest captured wireframe snapshot.
     public func recordTouch(x: Double, y: Double, timestampMs: Int64? = nil) {
+        let ts = timestampMs ?? Int64((now().timeIntervalSince1970 * 1000).rounded())
+        recordInteraction { state in
+            let hitID = state.lastSnapshot?.hitTest(x: x, y: y)?.id
+            let touch = WireframeTouch(timestampMs: ts, x: x, y: y, targetNodeID: hitID)
+            return encoder.encodeTouch(touch, nodeIDMap: state.lastNodeIDMap, fallbackNodeID: state.lastBodyNodeID)
+        }
+    }
+
+    /// Encodes and buffers what fingers did, in order.
+    public func recordPointers(_ pointers: [WireframePointerEvent]) {
+        recordInteraction { state in
+            pointers.compactMap { pointer in
+                // A path has no element: it crosses many
+                let hit = pointer.action == .move ? nil : pointer.points.last.flatMap { state.lastSnapshot?.hitTest(x: $0.x, y: $0.y)?.id }
+                return encoder.encodePointer(pointer, nodeID: hit.flatMap { state.lastNodeIDMap[$0] } ?? state.lastBodyNodeID)
+            }
+        }
+    }
+
+    /// Whether the latest captured snapshot has a text field there
+    public func isInput(x: Double, y: Double) -> Bool {
+        state.withLock { $0.lastSnapshot?.hasInput(x: x, y: y) ?? false }
+    }
+
+    private func recordInteraction(_ encode: @Sendable (State) -> [RrwebEvent]) {
         guard let token = configuration.accessTokenProvider(), !token.isEmpty,
               let sid = sessionIDProvider(), !sid.isEmpty else {
             return
         }
 
-        let ts = timestampMs ?? Int64((now().timeIntervalSince1970 * 1000).rounded())
         let action = state.withLock { state -> (flushNow: Bool, armDelay: Bool) in
             guard state.optedIn, state.pauses.isEmpty, !state.declined.contains(sid),
                   state.sessionID == sid, state.hasMetaInSession else {
@@ -279,9 +303,7 @@ public final class ReplayClient: @unchecked Sendable {
             if let grant = state.grants[sid], grant.bytesSent >= grant.maxSessionBytes {
                 return (false, false)
             }
-            let hitID = state.lastSnapshot?.hitTest(x: x, y: y)?.id
-            let touch = WireframeTouch(timestampMs: ts, x: x, y: y, targetNodeID: hitID)
-            let events = encoder.encodeTouch(touch, nodeIDMap: state.lastNodeIDMap, fallbackNodeID: state.lastBodyNodeID)
+            let events = encode(state)
             guard let payloads = try? events.map({ try JSONEncoder().encode($0) }) else {
                 return (false, false)
             }

@@ -31,6 +31,12 @@ enum ReplayCaptureCoordinator {
         scheduleCapture()
     }
 
+    static func handlePointers(_ events: [WireframePointerEvent], finished: Bool) {
+        guard enabled, let client = TelemetryReplay.client, client.canRecord else { return }
+        if !events.isEmpty { client.recordPointers(events) }
+        if finished { scheduleCapture() }
+    }
+
     static func scheduleCapture() {
         guard enabled, let client = TelemetryReplay.client, client.canRecord else { return }
         let configuration = client.configuration

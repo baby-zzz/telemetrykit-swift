@@ -55,6 +55,8 @@ public enum WireframeCapture {
                         unmaskedIdentifiers: ElementIds = .none, screenName: String? = nil, timestampMs: Int64 = Int64((Date().timeIntervalSince1970 * 1000).rounded())) -> WireframeSnapshot? {
         let visible = windows
             .filter { !$0.isHidden && $0.alpha > 0.01 && !$0.bounds.isEmpty }
+            // The keyboard's own windows span the whole screen: as a dialog they hid everything while someone typed
+            .filter { !TapObserver.isKeyboard(windowClass: NSStringFromClass(type(of: $0))) }
             .sorted { $0.windowLevel.rawValue < $1.windowLevel.rawValue }
         guard let baseWindow = visible.first(where: { $0.windowLevel == .normal }) ?? visible.first else {
             return nil
