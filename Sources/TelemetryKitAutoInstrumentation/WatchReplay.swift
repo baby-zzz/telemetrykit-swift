@@ -20,6 +20,29 @@ enum WatchReplayBuilder {
         var rect: WireframeRect
         /// Order of appearance: a later view of the same size lies above
         var order: Int
+        /// The screen it is on (`telemetryReplayOccludes`); nil: on none that was declared
+        var screen: UUID?
+    }
+
+    /// The screens that are open, the last one on top. Each hides everything that is not on it: a covered view keeps its
+    /// place in the app, and size or order cannot tell it from a view of the screen above.
+    struct Screens: Equatable, Sendable {
+        private(set) var open: [(id: UUID, background: String?)] = []
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.open.map(\.id) == rhs.open.map(\.id) }
+
+        /// Also when it comes back after a screen above it was closed
+        mutating func appeared(_ id: UUID, background: String?) {
+            open.removeAll { $0.id == id }
+            open.append((id, background))
+        }
+
+        mutating func disappeared(_ id: UUID) { open.removeAll { $0.id == id } }
+
+        func visible(_ placed: [Placed]) -> [Placed] {
+            guard let top = open.last else { return placed }
+            return placed.filter { $0.screen == top.id }
+        }
     }
 
     static func snapshot(of placed: [Placed], width: Double, height: Double, background: String?, timestampMs: Int64,
@@ -84,14 +107,15 @@ import WatchKit
 enum WatchReplay {
     private static var placed: [UUID: WatchReplayBuilder.Placed] = [:]
     private static var nextOrder = 0
+    private static var screens = WatchReplayBuilder.Screens()
 
     static func install() { ReplayCaptureCoordinator.install() }
 
-    static func update(_ key: UUID, mark: WatchReplayMark, frame: CGRect) {
+    static func update(_ key: UUID, mark: WatchReplayMark, frame: CGRect, screen: UUID?) {
         let rect = WireframeRect(left: frame.minX, top: frame.minY, width: frame.width, height: frame.height)
         let order = placed[key]?.order ?? nextOrder
         if placed[key] == nil { nextOrder += 1 }
-        let new = WatchReplayBuilder.Placed(mark: mark, rect: rect, order: order)
+        let new = WatchReplayBuilder.Placed(mark: mark, rect: rect, order: order, screen: screen)
         guard placed[key] != new else { return }
         placed[key] = new
         ReplayCaptureCoordinator.scheduleCapture()
@@ -102,15 +126,55 @@ enum WatchReplay {
         ReplayCaptureCoordinator.scheduleCapture()
     }
 
+    static func screenAppeared(_ id: UUID, background: String?) {
+        screens.appeared(id, background: background)
+        ReplayCaptureCoordinator.scheduleCapture()
+    }
+
+    static func screenDisappeared(_ id: UUID) {
+        screens.disappeared(id)
+        ReplayCaptureCoordinator.scheduleCapture()
+    }
+
     static func snapshot(configuration: ReplayConfiguration) -> WireframeSnapshot? {
         let bounds = WKInterfaceDevice.current().screenBounds
-        return WatchReplayBuilder.snapshot(of: Array(placed.values), width: bounds.width, height: bounds.height, background: "#000000",
+        return WatchReplayBuilder.snapshot(of: screens.visible(Array(placed.values)), width: bounds.width, height: bounds.height,
+                                           background: screens.open.last?.background ?? "#000000",
                                            timestampMs: Int64((Date().timeIntervalSince1970 * 1000).rounded()), configuration: configuration)
     }
 
     /// The middle of the view declared with `id`, for the touch of a tap on it
     static func centre(of id: String) -> CGPoint? {
-        placed.values.first { $0.mark.id == id }.map { CGPoint(x: $0.rect.left + $0.rect.width / 2, y: $0.rect.top + $0.rect.height / 2) }
+        screens.visible(Array(placed.values)).first { $0.mark.id == id }.map { CGPoint(x: $0.rect.left + $0.rect.width / 2, y: $0.rect.top + $0.rect.height / 2) }
+    }
+}
+
+private struct WatchReplayScreenKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
+private extension EnvironmentValues {
+    var watchReplayScreen: UUID? {
+        get { self[WatchReplayScreenKey.self] }
+        set { self[WatchReplayScreenKey.self] = newValue }
+    }
+}
+
+private struct WatchReplayScreenModifier: ViewModifier {
+    let background: String?
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.watchReplayScreen, id)
+            .onAppear { WatchReplay.screenAppeared(id, background: background) }
+            .onDisappear { WatchReplay.screenDisappeared(id) }
+    }
+
+    static func hex(_ color: Color) -> String? {
+        var (red, green, blue, alpha) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+        guard UIColor(color).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return nil }
+        return "#" + [red, green, blue].map { String(format: "%02x", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
     }
 }
 
@@ -118,24 +182,32 @@ private struct WatchReplayModifier: ViewModifier {
     let mark: WatchReplayMark
     @State private var key = UUID()
     @State private var frame: CGRect?
+    @Environment(\.watchReplayScreen) private var screen
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
                 frame = new
-                WatchReplay.update(key, mark: mark, frame: new)
+                WatchReplay.update(key, mark: mark, frame: new, screen: screen)
             }
             .onChange(of: mark) { _, new in
-                if let frame { WatchReplay.update(key, mark: new, frame: frame) }
+                if let frame { WatchReplay.update(key, mark: new, frame: frame, screen: screen) }
             }
             .onAppear {
-                if let frame { WatchReplay.update(key, mark: mark, frame: frame) }
+                if let frame { WatchReplay.update(key, mark: mark, frame: frame, screen: screen) }
             }
             .onDisappear { WatchReplay.remove(key) }
     }
 }
 
 public extension View {
+    /// Declares this view a screen of its own: while it is open, the replay shows only the views declared inside it, on
+    /// `background`, and none of a screen beneath it. Put it on every screen, pushed page, sheet and cover, not on a part of
+    /// one. (watchOS keeps covered views in place, so without it they would show through.)
+    func telemetryReplayOccludes(_ background: Color = .black) -> some View {
+        modifier(WatchReplayScreenModifier(background: WatchReplayScreenModifier.hex(background)))
+    }
+
     /// Declares this view for session replay wireframes. On watchOS only declared views are recorded.
     func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil,
                          checked: Bool? = nil) -> some View {

@@ -67,4 +67,31 @@ struct WatchReplayTests {
         let input = try #require(all.first { $0.identifier == "code" })
         #expect(input.label == nil && input.maskedTextLength == 0)
     }
+
+    @Test func anOpenScreenHidesEverythingBeneathIt() throws {
+        let (list, live) = (UUID(), UUID())
+        // As recorded: "View" of the camera list lies inside the live view, and "Close" came before the screen it is on
+        let all: [WatchReplayBuilder.Placed] = [
+            .init(mark: WatchReplayMark(role: .button, id: "view"), rect: WireframeRect(left: 6, top: 127, width: 143, height: 45), order: 1, screen: list),
+            .init(mark: WatchReplayMark(role: .button, id: "close"), rect: WireframeRect(left: 59, top: 156, width: 44, height: 36), order: 2, screen: live),
+            .init(mark: WatchReplayMark(role: .text, id: "loose"), rect: WireframeRect(left: 0, top: 0, width: 50, height: 20), order: 3),
+        ]
+        var screens = WatchReplayBuilder.Screens()
+        func shown() -> [String?] { screens.visible(all).map(\.mark.id) }
+        #expect(shown() == ["view", "close", "loose"], "no screen declared: as before")
+        screens.appeared(list, background: nil)
+        #expect(shown() == ["view"])
+        screens.appeared(live, background: "#000000")
+        #expect(shown() == ["close"])
+        #expect(try nodes(screens.visible(all), configuration()).compactMap(\.identifier) == ["close"])
+        screens.disappeared(live)
+        #expect(shown() == ["view"])
+        // A pushed page: the one beneath goes and comes back before the page has gone
+        screens.appeared(live, background: nil)
+        screens.disappeared(list)
+        screens.appeared(list, background: nil)
+        #expect(shown() == ["view"])
+        screens.disappeared(live)
+        #expect(shown() == ["view"])
+    }
 }
