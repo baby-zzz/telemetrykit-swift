@@ -1,6 +1,6 @@
 import Foundation
 import os
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(watchOS)
 import UIKit
 #endif
 
@@ -145,13 +145,24 @@ public enum Telemetry {
     @MainActor
     public static func applicationDidEnterBackground() {
         guard let client else { return }
-        #if canImport(UIKit)
+        #if canImport(UIKit) && !os(watchOS)
         let task = BackgroundTask()
         task.begin()
         Task {
             await client.flushAndPersist()
             await TelemetryReplay.applicationDidEnterBackground()
             task.end()
+        }
+        #elseif os(watchOS)
+        // watchOS suspends an app soon after the wrist goes down; an expiring activity asks for the time to send
+        let done = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "telemetry-flush") { expired in
+            if expired { done.signal() } else { _ = done.wait(timeout: .now() + 20) }
+        }
+        Task {
+            await client.flushAndPersist()
+            await TelemetryReplay.applicationDidEnterBackground()
+            done.signal()
         }
         #else
         Task {
@@ -175,7 +186,7 @@ public enum Telemetry {
     }
 }
 
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(watchOS)
 /// A UIKit background task that ends once, whichever comes first: the work or the system's expiry
 @MainActor
 private final class BackgroundTask {

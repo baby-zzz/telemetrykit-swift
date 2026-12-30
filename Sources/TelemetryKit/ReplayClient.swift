@@ -34,6 +34,8 @@ public final class ReplayClient: @unchecked Sendable {
         var version: String
         var platform: String
         var environment: String
+        var formFactor: String?
+        var screenShape: String?
     }
 
     private struct SessionResponse: Decodable {
@@ -480,7 +482,8 @@ public final class ReplayClient: @unchecked Sendable {
             return nil
         }
         let url = configuration.ingestURL.appending(path: "session")
-        let requestBody = SessionRequest(sessionId: sid, app: meta.app, version: meta.version, platform: meta.platform, environment: meta.environment)
+        let requestBody = SessionRequest(sessionId: sid, app: meta.app, version: meta.version, platform: meta.platform, environment: meta.environment,
+                                         formFactor: configuration.device?.formFactor.rawValue, screenShape: configuration.device?.screenShape?.rawValue)
         guard let encoded = try? JSONEncoder().encode(requestBody) else { return nil }
         let headers = [
             "Authorization": "Bearer \(accessToken)",

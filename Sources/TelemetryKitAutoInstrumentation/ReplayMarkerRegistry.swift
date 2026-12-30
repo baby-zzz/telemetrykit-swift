@@ -12,6 +12,11 @@ struct ReplayMarkerEntry: Equatable, Sendable {
     var zIndex: Int
     /// The state the app declared for a checkbox or radio row (nil: not declared).
     var checked: Bool?
+    /// Set by watchOS markers, which declare their text and look (there is no view tree to read them from).
+    var label: String?
+    var maskedTextLength = 0
+    var textUnmasked = false
+    var style: WireframeStyle?
 
     init(markerID: Int, role: WireframeRole, rect: WireframeRect, identifier: String?,
          blocked: Bool, icon: String? = nil, zIndex: Int, checked: Bool? = nil) {
@@ -55,9 +60,13 @@ enum ReplayMarkerTree {
                 rect: entry.rect,
                 zIndex: entry.zIndex,
                 identifier: entry.identifier,
+                label: entry.blocked ? nil : entry.label,
+                maskedTextLength: entry.blocked ? 0 : entry.maskedTextLength,
+                textUnmasked: !entry.blocked && entry.textUnmasked,
                 state: entry.declaredState,
                 blocked: entry.blocked,
-                icon: entry.blocked ? nil : entry.icon
+                icon: entry.blocked ? nil : entry.icon,
+                style: entry.style
             )
             _ = insert(node, into: &roots)
         }
@@ -184,7 +193,7 @@ struct ReplayCaptureThrottler: Sendable {
     }
 }
 
-#if canImport(UIKit) && canImport(SwiftUI)
+#if canImport(UIKit) && !os(watchOS) && canImport(SwiftUI)
 import SwiftUI
 import UIKit
 
@@ -341,13 +350,19 @@ public extension View {
         background(ReplayMarker(role: role, id: id, blocked: blocked, icon: icon, checked: checked))
     }
 
+    /// The declaration watchOS needs (`text`, `style`), for views shared with a watch app: here they are read from the view itself.
+    func telemetryReplay(_ role: WireframeRole = .text, id: String? = nil, blocked: Bool = false, icon: String? = nil,
+                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil) -> some View {
+        telemetryReplay(role, id: id, blocked: blocked, icon: icon, checked: checked)
+    }
+
     /// Declares this view an opaque layer for session replay wireframes (a sign-in shield, a privacy screen): the replay draws
     /// its bounds in `background`, fully opaque, above everything drawn before it and below the view's own content.
     func telemetryReplayOccludes(_ background: Color) -> some View {
         self.background(ReplayMarker(role: .container, id: nil, blocked: false, icon: nil, occludesColor: UIColor(background)))
     }
 }
-#elseif canImport(SwiftUI)
+#elseif canImport(SwiftUI) && !os(watchOS)
 import SwiftUI
 
 public extension View {
@@ -357,6 +372,12 @@ public extension View {
     func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil,
                          checked: Bool? = nil) -> some View {
         self
+    }
+
+    /// The declaration watchOS needs (`text`, `style`), for views shared with a watch app: here they are read from the view itself.
+    func telemetryReplay(_ role: WireframeRole = .text, id: String? = nil, blocked: Bool = false, icon: String? = nil,
+                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil) -> some View {
+        telemetryReplay(role, id: id, blocked: blocked, icon: icon, checked: checked)
     }
 
     /// Declares this view an opaque layer for session replay wireframes (a sign-in shield, a privacy screen): the replay draws

@@ -1,0 +1,174 @@
+import Foundation
+import TelemetryKit
+
+/// What a watchOS view declared for the replay. watchOS has no view tree to read, so the app says what a view is; a view
+/// that is not declared is not recorded at all.
+struct WatchReplayMark: Equatable, Sendable {
+    var role: WireframeRole = .container
+    var id: String?
+    var blocked = false
+    var icon: String?
+    var checked: Bool?
+    var text: String?
+    var style: WireframeStyle?
+}
+
+/// Platform-free half of the watchOS capture (tested on macOS): the marks on screen become one snapshot.
+enum WatchReplayBuilder {
+    struct Placed: Equatable, Sendable {
+        var mark: WatchReplayMark
+        var rect: WireframeRect
+        /// Order of appearance: a later view of the same size lies above
+        var order: Int
+    }
+
+    static func snapshot(of placed: [Placed], width: Double, height: Double, background: String?, timestampMs: Int64,
+                         configuration: ReplayConfiguration) -> WireframeSnapshot? {
+        guard width > 0, height > 0 else { return nil }
+        let screen = WireframeRect(left: 0, top: 0, width: width, height: height)
+        let entries = placed.sorted { $0.order < $1.order }.compactMap { item in
+            entry(item, screen: screen, configuration: configuration)
+        }
+        var nextID = 2
+        let canvas = WireframeNode(id: 1, role: .container, rect: screen, style: WireframeStyle(backgroundColor: background),
+                                   children: ReplayMarkerTree.buildNodes(from: entries, nextID: &nextID))
+        return WireframeSnapshot(timestampMs: timestampMs, viewportWidth: Int(width.rounded()), viewportHeight: Int(height.rounded()),
+                                 roots: [canvas], theme: .dark)
+    }
+
+    private static func entry(_ item: Placed, screen: WireframeRect, configuration: ReplayConfiguration) -> ReplayMarkerEntry? {
+        let rect = item.rect
+        guard rect.width > 0, rect.height > 0, rect.right > 0, rect.bottom > 0, rect.left < screen.width, rect.top < screen.height else { return nil }
+        let mark = item.mark
+        let id = mark.id.flatMap { $0.isEmpty ? nil : TelemetryScrub.default.text($0) }
+        // Pictures and video are never recorded, whatever the app declared
+        let blocked = mark.blocked || [.image, .video, .webview].contains(mark.role) || configuration.blockedIdentifiers.contains(mark.id ?? "")
+        var entry = ReplayMarkerEntry(markerID: item.order, role: mark.role, rect: rect, identifier: id, blocked: blocked,
+                                      icon: blocked ? nil : mark.icon.flatMap(iconKey), zIndex: item.order, checked: mark.checked)
+        entry.style = mark.style
+        if !blocked, mark.role != .input, let text = mark.text {
+            let found = ReplayText.classify(text, safeLabels: configuration.safeLabels, unmasked: configuration.unmaskedIdentifiers.matches(id))
+            entry.label = found.label
+            entry.maskedTextLength = found.maskedLength
+            entry.textUnmasked = found.unmasked
+        }
+        return entry
+    }
+
+    private static func iconKey(_ raw: String) -> String? {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = key.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "-" }
+        return (1...32).contains(key.count) && allowed ? key : nil
+    }
+}
+
+/// The one decision about a text: shown when it is a safe label (or under an unmasked id), else only its bucketed length.
+enum ReplayText {
+    static func classify(_ rawText: String, safeLabels: Set<String>, unmasked: Bool = false) -> (label: String?, maskedLength: Int, unmasked: Bool) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return (nil, 0, false) }
+        if safeLabels.contains(rawText) { return (rawText, 0, false) }
+        let normalized = trimmed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if !normalized.isEmpty, safeLabels.contains(normalized) { return (normalized, 0, false) }
+        if unmasked, !normalized.isEmpty { return (normalized, 0, true) }
+        return (nil, WireframeNode.bucketLength(rawText.count), false)
+    }
+}
+
+#if os(watchOS)
+import SwiftUI
+import WatchKit
+
+/// The declared views that are on screen now, with their frames.
+@MainActor
+enum WatchReplay {
+    private static var placed: [UUID: WatchReplayBuilder.Placed] = [:]
+    private static var nextOrder = 0
+
+    static func install() { ReplayCaptureCoordinator.install() }
+
+    static func update(_ key: UUID, mark: WatchReplayMark, frame: CGRect) {
+        let rect = WireframeRect(left: frame.minX, top: frame.minY, width: frame.width, height: frame.height)
+        let order = placed[key]?.order ?? nextOrder
+        if placed[key] == nil { nextOrder += 1 }
+        let new = WatchReplayBuilder.Placed(mark: mark, rect: rect, order: order)
+        guard placed[key] != new else { return }
+        placed[key] = new
+        ReplayCaptureCoordinator.scheduleCapture()
+    }
+
+    static func remove(_ key: UUID) {
+        guard placed.removeValue(forKey: key) != nil else { return }
+        ReplayCaptureCoordinator.scheduleCapture()
+    }
+
+    static func snapshot(configuration: ReplayConfiguration) -> WireframeSnapshot? {
+        let bounds = WKInterfaceDevice.current().screenBounds
+        return WatchReplayBuilder.snapshot(of: Array(placed.values), width: bounds.width, height: bounds.height, background: "#000000",
+                                           timestampMs: Int64((Date().timeIntervalSince1970 * 1000).rounded()), configuration: configuration)
+    }
+
+    /// The middle of the view declared with `id`, for the touch of a tap on it
+    static func centre(of id: String) -> CGPoint? {
+        placed.values.first { $0.mark.id == id }.map { CGPoint(x: $0.rect.left + $0.rect.width / 2, y: $0.rect.top + $0.rect.height / 2) }
+    }
+}
+
+private struct WatchReplayModifier: ViewModifier {
+    let mark: WatchReplayMark
+    @State private var key = UUID()
+    @State private var frame: CGRect?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
+                frame = new
+                WatchReplay.update(key, mark: mark, frame: new)
+            }
+            .onChange(of: mark) { _, new in
+                if let frame { WatchReplay.update(key, mark: new, frame: frame) }
+            }
+            .onAppear {
+                if let frame { WatchReplay.update(key, mark: mark, frame: frame) }
+            }
+            .onDisappear { WatchReplay.remove(key) }
+    }
+}
+
+public extension View {
+    /// Declares this view for session replay wireframes. On watchOS only declared views are recorded.
+    func telemetryReplay(_ role: WireframeRole = .container, id: String? = nil, blocked: Bool = false, icon: String? = nil,
+                         checked: Bool? = nil) -> some View {
+        modifier(WatchReplayModifier(mark: WatchReplayMark(role: role, id: id, blocked: blocked, icon: icon, checked: checked)))
+    }
+
+    /// Declares this view with its text and look. The text is recorded only when it is one of `ReplayConfiguration.safeLabels`
+    /// (or `id` is unmasked); otherwise the replay shows a bar.
+    func telemetryReplay(_ role: WireframeRole = .text, id: String? = nil, blocked: Bool = false, icon: String? = nil,
+                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil) -> some View {
+        modifier(WatchReplayModifier(mark: WatchReplayMark(role: role, id: id, blocked: blocked, icon: icon, checked: checked,
+                                                           text: text, style: style)))
+    }
+}
+
+/// App active / background on the watch, forwarded to the core. Registers once.
+@MainActor
+enum WatchLifecycle {
+    private static var tokens: [any NSObjectProtocol] = []
+
+    static func install() {
+        guard tokens.isEmpty else { return }
+        let center = NotificationCenter.default
+        tokens.append(center.addObserver(forName: WKApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Telemetry.applicationDidBecomeActive()
+        })
+        tokens.append(center.addObserver(forName: WKApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                ReplayCaptureCoordinator.capturePendingNow()
+                Telemetry.applicationDidEnterBackground()
+            }
+        })
+        if WKApplication.shared().applicationState == .active { Telemetry.applicationDidBecomeActive() }
+    }
+}
+#endif

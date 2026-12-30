@@ -279,6 +279,25 @@ the app.
 - **Toggles.** `UISwitch`, accessibility elements with the toggle trait and a value of `1`/`on`/`true` (read as yes or no
   only) are captured as checked (`tk-checked`); a selected toggle, checkbox or radio element is checked too.
 
+## Apple Watch
+
+The packages also build for watchOS 10 and later. watchOS gives an app no view tree to read, so a replay there shows only
+the SwiftUI views you declare; a view without a marker is never recorded. Give each one its id, its text and how to draw it:
+
+```swift
+Button { TelemetryTaps.record("start"); start() } label: { Text(title) }
+    .telemetryReplay(.button, id: "start", text: title,
+                     style: WireframeStyle(backgroundColor: "#0a84ff", cornerRadius: 22, textColor: "#ffffff"))
+```
+
+- **Text** is masked by the same rules as elsewhere: shown only when it is listed in `safeLabels`.
+- **Taps** are recorded where the app calls `TelemetryTaps.record(_:)`; no gesture is added to the view.
+- **Screens** are named with `TelemetryViews.changed(_:)`.
+- **Device.** The session says `formFactor: "watch"` and `screenShape: "square"`, so the player draws a watch.
+
+A watch app without a token of its own can pass a `ReplayTransport` that asks the paired iPhone for the `session` request
+and uploads the chunks itself.
+
 ## Session replay theme
 
 Each wireframe snapshot tells the replay player whether the app was in light or dark theme (`data-tk-theme` on the

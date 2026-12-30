@@ -58,7 +58,7 @@ public enum TelemetryAutoInstrumentation {
             UncaughtExceptions.install()
             CrashSignals.install(markerURL: options.signalMarkerURL ?? CrashSignals.defaultMarkerURL)
         }
-        #if canImport(UIKit)
+        #if canImport(UIKit) && !os(watchOS)
         if options.lifecycle { Lifecycle.install() }
         if options.screenViews || options.sessionReplay {
             ViewObserver.install(recordScreenViews: options.screenViews, sessionReplay: options.sessionReplay)
@@ -67,6 +67,10 @@ public enum TelemetryAutoInstrumentation {
             TapObserver.install(ids: options.tapIds, recordTaps: options.taps, sessionReplay: options.sessionReplay)
         }
         if options.sessionReplay { ReplayCaptureCoordinator.install() }
+        #endif
+        #if os(watchOS)
+        if options.lifecycle { WatchLifecycle.install() }
+        if options.sessionReplay { WatchReplay.install() }
         #endif
         #if os(iOS) && canImport(MetricKit)
         if options.exitReasons { MetricKitBridge.install() }

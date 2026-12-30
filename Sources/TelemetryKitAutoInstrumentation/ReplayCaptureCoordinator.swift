@@ -1,6 +1,5 @@
 #if canImport(UIKit)
 import Foundation
-import QuartzCore
 import TelemetryKit
 import UIKit
 
@@ -71,11 +70,16 @@ enum ReplayCaptureCoordinator {
             return
         }
         throttler.didCapture(at: ProcessInfo.processInfo.systemUptime)
-        if let snapshot = WireframeCapture.capture(
+        #if os(watchOS)
+        let captured = WatchReplay.snapshot(configuration: client.configuration)
+        #else
+        let captured = WireframeCapture.capture(
             safeLabels: client.configuration.safeLabels,
             blockedIdentifiers: client.configuration.blockedIdentifiers,
             unmaskedIdentifiers: client.configuration.unmaskedIdentifiers
-        ) {
+        )
+        #endif
+        if let snapshot = captured {
             client.recordSnapshot(snapshot)
         }
     }

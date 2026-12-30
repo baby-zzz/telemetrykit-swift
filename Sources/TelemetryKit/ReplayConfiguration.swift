@@ -14,6 +14,29 @@ public enum ReplayThemeMode: Sendable {
     case dark
 }
 
+/// The recording device, sent when a replay session starts: the player draws a matching frame around the replay.
+public struct ReplayDevice: Equatable, Sendable {
+    public enum FormFactor: String, Sendable { case phone, tablet, watch, desktop }
+    public enum ScreenShape: String, Sendable { case round, square }
+
+    public var formFactor: FormFactor
+    public var screenShape: ScreenShape?
+
+    public init(formFactor: FormFactor, screenShape: ScreenShape? = nil) {
+        self.formFactor = formFactor
+        self.screenShape = screenShape
+    }
+
+    /// The Apple Watch in an app built for it; nil elsewhere
+    public static var current: ReplayDevice? {
+        #if os(watchOS)
+        ReplayDevice(formFactor: .watch, screenShape: .square)
+        #else
+        nil
+        #endif
+    }
+}
+
 /// Configuration for `TelemetryReplay` and `ReplayClient`.
 public struct ReplayConfiguration: Sendable {
     public var ingestURL: URL
@@ -45,6 +68,8 @@ public struct ReplayConfiguration: Sendable {
     public var settleDelay: TimeInterval = 0.25
     /// Longest wait after the first unsettled change before a snapshot is captured anyway (continuous animation or updates).
     public var maxSettleWait: TimeInterval = 1.0
+    /// What the recording device is (default: a watch in a watchOS app, not said elsewhere).
+    public var device: ReplayDevice? = .current
 
     public init(ingestURL: URL, optInKey: String = "session_replay_opt_in", optInDefault: Bool = false,
                 accessTokenProvider: @escaping @Sendable () -> String?, safeLabels: Set<String> = [],
@@ -52,7 +77,8 @@ public struct ReplayConfiguration: Sendable {
                 captureInterval: TimeInterval = 0.5,
                 flushDelay: TimeInterval = 10, flushBytes: Int = 64 * 1024, maxBufferBytes: Int = 1024 * 1024,
                 defaultTheme: ReplayThemeMode = .system, themeProvider: (@Sendable () -> ReplayTheme?)? = nil,
-                settleDelay: TimeInterval = 0.25, maxSettleWait: TimeInterval = 1.0) {
+                settleDelay: TimeInterval = 0.25, maxSettleWait: TimeInterval = 1.0,
+                device: ReplayDevice? = .current) {
         self.ingestURL = ingestURL
         self.optInKey = optInKey
         self.optInDefault = optInDefault
@@ -69,6 +95,7 @@ public struct ReplayConfiguration: Sendable {
         self.themeProvider = themeProvider
         self.settleDelay = settleDelay
         self.maxSettleWait = maxSettleWait
+        self.device = device
     }
 
     /// Theme for a snapshot: provider result, else `defaultTheme` light/dark, else the detected theme, else light.
@@ -100,8 +127,16 @@ public struct ReplayMetadata: Codable, Equatable, Sendable {
         app = configuration.app.name
         version = configuration.app.version
         let configuredPlatform = configuration.sessionAttributes["platform"] ?? configuration.app.namespace
-        platform = configuredPlatform.isEmpty ? (configuration.browser.mobile ? "ios" : "macos") : configuredPlatform
+        platform = configuredPlatform.isEmpty ? (configuration.browser.mobile ? Self.mobilePlatform : "macos") : configuredPlatform
         environment = configuration.app.environment
+    }
+
+    private static var mobilePlatform: String {
+        #if os(watchOS)
+        "watchos"
+        #else
+        "ios"
+        #endif
     }
 }
 

@@ -1,4 +1,4 @@
-#if canImport(UIKit)
+#if canImport(UIKit) && !os(watchOS)
 import Foundation
 import QuartzCore
 import TelemetryKit
@@ -158,13 +158,7 @@ extension WireframeCapture {
     /// `unmasked`: the text sits under an identifier of `ReplayConfiguration.unmaskedIdentifiers` (never true for text input).
     static func classifyText(_ rawText: String, safeLabels: Set<String>, unmasked: Bool = false)
         -> (label: String?, maskedLength: Int, unmasked: Bool) {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return (nil, 0, false) }
-        if safeLabels.contains(rawText) { return (rawText, 0, false) }
-        let normalized = trimmed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        if !normalized.isEmpty, safeLabels.contains(normalized) { return (normalized, 0, false) }
-        if unmasked, !normalized.isEmpty { return (normalized, 0, true) }
-        return (nil, WireframeNode.bucketLength(rawText.count), false)
+        ReplayText.classify(rawText, safeLabels: safeLabels, unmasked: unmasked)
     }
 
     static func blockedRole(for view: UIView) -> WireframeRole? {

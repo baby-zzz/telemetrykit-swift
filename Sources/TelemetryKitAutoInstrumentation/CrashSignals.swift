@@ -108,11 +108,13 @@ enum CrashSignals {
 
     /// Stack overflows crash on the stack that is gone: give the installing thread an alternate one when it has none
     private static func useAlternateStack() {
+        #if !os(watchOS) // not available there: a stack overflow on a watch leaves no marker
         var current = stack_t()
         guard sigaltstack(nil, &current) == 0, current.ss_flags & SS_DISABLE != 0 else { return }
         let size = 64 * 1024
         var stack = stack_t(ss_sp: UnsafeMutableRawPointer.allocate(byteCount: size, alignment: 16), ss_size: size, ss_flags: 0)
         sigaltstack(&stack, nil)
+        #endif
     }
 
     /// Async-signal-safe only: pointer reads, write(2), sigaction(2), raise(3). No allocation, no Swift containers, no locks.

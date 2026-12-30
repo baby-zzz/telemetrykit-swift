@@ -1,11 +1,6 @@
-#if canImport(UIKit) && canImport(SwiftUI)
+#if canImport(UIKit) && !os(watchOS) && canImport(SwiftUI)
 import SwiftUI
 import UIKit
-
-/// The element kind of a `.telemetryTap` marker, sent as `element_tag`
-public enum TelemetryTapElement: String, Sendable {
-    case button, `switch`, cell, control, view
-}
 
 /// A non-interactive view behind a SwiftUI view that gives it a tap id: the automatic observer asks the markers first
 @MainActor
