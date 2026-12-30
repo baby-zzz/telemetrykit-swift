@@ -99,6 +99,17 @@ struct ReplayCompanionTests {
         #expect(abs((captureAt ?? 0) - 6.0) < 0.0001)
     }
 
+    @Test func aMovingFingerIsFollowedFiveTimesASecondOrLessWhereSnapshotsAreSlow() {
+        var throttler = ReplayCaptureThrottler()
+        #expect(throttler.movingDelay(now: 1, interval: 0.5, cost: 0) == 0)
+        throttler.didCapture(at: 1)
+        #expect(abs(throttler.movingDelay(now: 1.05, interval: 0.5, cost: 0.004) - 0.15) < 0.0001)
+        #expect(abs(throttler.movingDelay(now: 1.05, interval: 0.5, cost: 0.015) - 0.25) < 0.0001)
+        // Never slower than any other change is
+        #expect(abs(throttler.movingDelay(now: 1.05, interval: 0.5, cost: 1) - 0.45) < 0.0001)
+        #expect(throttler.movingDelay(now: 3, interval: 0.5, cost: 1) == 0)
+    }
+
     @Test func throttlerKeepsCapturesApartAndFirstChangeIsNotDelayedByEarlierOnes() {
         var throttler = ReplayCaptureThrottler()
         _ = throttler.noteChange(now: 1, interval: 0.5, settle: 0.25, maxWait: 1.0)
@@ -526,6 +537,33 @@ struct ReplayCompanionTests {
         let node = try #require(flattenNodes(snapshot.roots).first { $0.rect.approximatelyEquals(WireframeRect(left: 100, top: 200, width: 20, height: 20)) })
         #expect(node.role == .icon && node.icon == "spinner" && !node.blocked)
         #expect(node.style?.backgroundColor == nil && node.style?.borderWidth == nil && node.style?.cornerRadius == nil)
+    }
+
+    @MainActor
+    @Test func aRefreshControlIsARingWhilePulledASpinnerWhileItLoadsAndOtherwiseAbsent() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        let list = UIScrollView(frame: window.bounds)
+        list.contentInsetAdjustmentBehavior = .never
+        list.contentSize = CGSize(width: 390, height: 2000)
+        window.addSubview(list)
+        let control = UIRefreshControl()
+        list.addSubview(control)
+        control.frame = CGRect(x: 0, y: -60, width: 390, height: 60)
+        func icon() throws -> WireframeNode? {
+            let snapshot = try #require(WireframeCapture.capture(windows: [window], safeLabels: [], timestampMs: 1))
+            return flattenNodes(snapshot.roots).first { $0.role == .icon }
+        }
+        #expect(try icon() == nil)
+        list.contentOffset.y = -60
+        control.frame = CGRect(x: 0, y: -60, width: 390, height: 60)
+        let pulled = try #require(try icon())
+        #expect(pulled.icon == "progress-ring" && pulled.children.isEmpty)
+        #expect(abs(pulled.rect.left - 181) < 1 && abs(pulled.rect.width - 28) < 0.1)
+        control.beginRefreshing()
+        list.contentOffset.y = -60
+        control.frame = CGRect(x: 0, y: -60, width: 390, height: 60)
+        #expect(try icon()?.icon == "spinner")
     }
 
     @MainActor

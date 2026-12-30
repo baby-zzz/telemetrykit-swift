@@ -140,7 +140,12 @@ public enum WireframeCapture {
             return []
         }
 
-        let cgRect = view.convert(view.bounds, to: window)
+        var cgRect = view.convert(view.bounds, to: window)
+        if let control = view as? UIRefreshControl {
+            guard isPulled(control) else { return [] }
+            let side = min(refreshRingSide, cgRect.width, cgRect.height)
+            cgRect = CGRect(x: cgRect.midX - side / 2, y: cgRect.midY - side / 2, width: side, height: side)
+        }
         if cgRect.width <= 0 || cgRect.height <= 0 {
             guard !view.clipsToBounds, !view.subviews.isEmpty else { return [] }
             let buttonTitleLabel = (view as? UIButton).flatMap { buttonTitle($0) != nil ? $0.titleLabel : nil }
@@ -269,6 +274,14 @@ public enum WireframeCapture {
         ]
     }
 
+    private static let refreshRingSide: CGFloat = 28
+
+    /// A list keeps its refresh control behind its content until it is pulled down
+    private static func isPulled(_ control: UIRefreshControl) -> Bool {
+        guard !control.isRefreshing, let list = control.superview as? UIScrollView else { return true }
+        return list.contentOffset.y + list.adjustedContentInset.top < -4
+    }
+
     static func classifyView(_ view: UIView, cgRect: CGRect, forcedRole: WireframeRole? = nil,
                              rawIdentifier: String?, blockedByID: Bool,
                              context: CaptureContext) -> Classification {
@@ -303,6 +316,11 @@ public enum WireframeCapture {
     /// Activity indicators, bar backgrounds, small icons and blocked views.
     private static func classifySpecialView(_ view: UIView, state: Set<NodeState>, cgRect: CGRect, rawIdentifier: String?,
                                             blockedByID: Bool, context: CaptureContext) -> Classification? {
+        if let control = view as? UIRefreshControl {
+            // it turns while the app loads; before that it shows how far it is pulled
+            return Classification(role: .icon, state: state, label: nil, maskedTextLength: 0, blocked: false,
+                                  icon: control.isRefreshing ? spinnerIconKey : ringIconKey, style: nil, shouldRecurse: false)
+        }
         if isActivityIndicator(view) || (view is UIImageView && isDescendantOfClass(matching: "ActivityIndicator", view: view)) {
             // a spinner is drawn as the player's animated indicator at the view's size: no fill, border or corner box
             var style = extractStyle(for: view, role: .icon, blocked: false) ?? WireframeStyle()

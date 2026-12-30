@@ -74,7 +74,7 @@ enum TapObserver {
         case .ended: events = paths.ended(id: id, at: at, tap: tap)
         case .cancelled: events = paths.cancelled(id: id, at: at)
         }
-        ReplayCaptureCoordinator.handlePointers(events, finished: phase == .ended)
+        ReplayCaptureCoordinator.handlePointers(events, moving: phase == .moved && paths.moving, finished: phase == .ended)
     }
 
     static func isKeyboard(windowClass name: String) -> Bool { name.contains("Keyboard") || name.contains("UITextEffectsWindow") }

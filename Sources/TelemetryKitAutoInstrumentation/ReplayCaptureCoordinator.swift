@@ -9,6 +9,8 @@ enum ReplayCaptureCoordinator {
     private static var enabled = false
     private static var throttler = ReplayCaptureThrottler()
     private static var scheduledTask: Task<Void, Never>?
+    private static var movingTask: Task<Void, Never>?
+    private static var captureCost: TimeInterval = 0
 
     /// Whether a change is waiting for its snapshot, and when the last snapshot was captured (tests).
     static var capturePending: Bool { throttler.pending }
@@ -31,11 +33,38 @@ enum ReplayCaptureCoordinator {
         scheduleCapture()
     }
 
-    static func handlePointers(_ events: [WireframePointerEvent], finished: Bool) {
+    static func handlePointers(_ events: [WireframePointerEvent], moving: Bool, finished: Bool) {
         guard enabled, let client = TelemetryReplay.client, client.canRecord else { return }
         if !events.isEmpty { client.recordPointers(events) }
-        if finished { scheduleCapture() }
+        if finished { scheduleCapture() } else if moving { scheduleMovingCapture(client.configuration) }
     }
+
+    private static func scheduleMovingCapture(_ configuration: ReplayConfiguration) {
+        guard movingTask == nil else { return }
+        let delay = throttler.movingDelay(now: ProcessInfo.processInfo.systemUptime, interval: configuration.captureInterval, cost: captureCost)
+        movingTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            movingTask = nil
+            performCapture()
+        }
+    }
+
+    /// Looks again while a spinner turns: nothing else says when it is gone and what was loaded
+    private static func followSpinner(_ snapshot: WireframeSnapshot, _ configuration: ReplayConfiguration) {
+        let spins = snapshot.contains { $0.icon == "spinner" }
+        guard spins || sawSpinner else { return }
+        sawSpinner = spins
+        guard scheduledTask == nil else { return }
+        scheduledTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(max(0.2, configuration.captureInterval)))
+            guard !Task.isCancelled else { return }
+            scheduledTask = nil
+            performCapture()
+        }
+    }
+
+    private static var sawSpinner = false
 
     static func scheduleCapture() {
         guard enabled, let client = TelemetryReplay.client, client.canRecord else { return }
@@ -50,6 +79,7 @@ enum ReplayCaptureCoordinator {
                 await Task.yield()
             }
             guard !Task.isCancelled else { return }
+            scheduledTask = nil
             performCapture()
         }
     }
@@ -58,24 +88,28 @@ enum ReplayCaptureCoordinator {
     static func capturePendingNow() {
         guard enabled, throttler.pending else { return }
         scheduledTask?.cancel()
+        scheduledTask = nil
         performCapture()
     }
 
     static func reset() {
         scheduledTask?.cancel()
         scheduledTask = nil
+        movingTask?.cancel()
+        movingTask = nil
+        sawSpinner = false
         throttler.cancelPending()
         enabled = false
         TelemetryReplay.setReadyObserver(nil)
     }
 
     private static func performCapture() {
-        scheduledTask = nil
         guard enabled, let client = TelemetryReplay.client, client.canRecord else {
             throttler.cancelPending()
             return
         }
         throttler.didCapture(at: ProcessInfo.processInfo.systemUptime)
+        let started = ProcessInfo.processInfo.systemUptime
         #if os(watchOS)
         let captured = WatchReplay.snapshot(configuration: client.configuration)
         #else
@@ -86,7 +120,9 @@ enum ReplayCaptureCoordinator {
         )
         #endif
         if let snapshot = captured {
+            captureCost = ProcessInfo.processInfo.systemUptime - started
             client.recordSnapshot(snapshot)
+            followSpinner(snapshot, client.configuration)
         }
     }
 }

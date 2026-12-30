@@ -313,6 +313,8 @@ extension WireframeCapture {
     }
 
     static let spinnerIconKey = "spinner"
+    /// The same ring standing still
+    static let ringIconKey = "progress-ring"
 
     static let allowedIconKeys: Set<String> = [
         "back", "close", "add", "profile", "settings", "camera", "monitor",

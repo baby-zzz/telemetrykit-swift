@@ -27,6 +27,8 @@ struct TouchPaths {
     private var fingers: [Int: Finger] = [:]
 
     var isEmpty: Bool { fingers.isEmpty }
+    /// Whether a finger has left the place it came down on
+    var moving: Bool { fingers.values.contains(where: \.moving) }
 
     /// `hidden`: the finger came down where its path must not be recorded
     mutating func began(id: Int, at point: WireframeTouchPoint, hidden: Bool = false) -> [WireframePointerEvent] {

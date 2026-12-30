@@ -183,6 +183,13 @@ struct ReplayCaptureThrottler: Sendable {
         return max(0, delay)
     }
 
+    /// While a finger moves something (a list, a pull to refresh): how long until the next snapshot. At most five a second, and
+    /// fewer where one takes long (`cost`), so that snapshots use at most a twentieth of the main thread's time.
+    func movingDelay(now: TimeInterval, interval: TimeInterval, cost: TimeInterval) -> TimeInterval {
+        guard let last = lastCaptureTime else { return 0 }
+        return max(0, last + min(max(0.2, cost * 20), max(0.2, interval)) - now)
+    }
+
     mutating func didCapture(at now: TimeInterval) {
         lastCaptureTime = now
         firstChangeTime = nil

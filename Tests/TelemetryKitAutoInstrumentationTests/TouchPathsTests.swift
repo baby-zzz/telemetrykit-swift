@@ -16,6 +16,17 @@ import Testing
         #expect(paths.isEmpty)
     }
 
+    @Test func aFingerMovesOnceItLeftTheTapsTolerance() {
+        var paths = TouchPaths()
+        _ = paths.began(id: 1, at: at(0, 0))
+        _ = paths.moved(id: 1, to: at(40, 5))
+        #expect(!paths.moving)
+        _ = paths.moved(id: 1, to: at(80, 30))
+        #expect(paths.moving)
+        _ = paths.ended(id: 1, at: at(120, 60))
+        #expect(!paths.moving)
+    }
+
     @Test func aSwipeIsThinnedOutAndKeepsWhereItEnded() {
         var paths = TouchPaths()
         _ = paths.began(id: 1, at: at(0, 0))
