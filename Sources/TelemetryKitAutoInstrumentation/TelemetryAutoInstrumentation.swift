@@ -28,9 +28,12 @@ public enum TelemetryAutoInstrumentation {
         public var signalMarkerURL: URL?
         /// Wireframe session replay capture (requires `TelemetryReplay.configure(...)` and user opt-in)
         public var sessionReplay = false
+        /// `device_button` events for the iPhone's volume buttons (seen through the volume they change) and `app_left` when the
+        /// app leaves the screen; see `TelemetryDeviceButtons`
+        public var buttons = true
 
         public init(lifecycle: Bool = true, uncaughtExceptions: Bool = true, exitReasons: Bool = true, taps: Bool = true, screenViews: Bool = true,
-                    tapIds: TapIds = .automatic, signalMarkerURL: URL? = nil, sessionReplay: Bool = false) {
+                    tapIds: TapIds = .automatic, signalMarkerURL: URL? = nil, sessionReplay: Bool = false, buttons: Bool = true) {
             self.lifecycle = lifecycle
             self.uncaughtExceptions = uncaughtExceptions
             self.exitReasons = exitReasons
@@ -39,6 +42,7 @@ public enum TelemetryAutoInstrumentation {
             self.tapIds = tapIds
             self.signalMarkerURL = signalMarkerURL
             self.sessionReplay = sessionReplay
+            self.buttons = buttons
         }
     }
 
@@ -58,6 +62,10 @@ public enum TelemetryAutoInstrumentation {
             UncaughtExceptions.install()
             CrashSignals.install(markerURL: options.signalMarkerURL ?? CrashSignals.defaultMarkerURL)
         }
+        #if os(iOS) || os(watchOS)
+        // Before the lifecycle, so that `app_left` is in the queue it writes and sends
+        if options.buttons { DeviceButtonObserver.install() }
+        #endif
         #if canImport(UIKit) && !os(watchOS)
         if options.lifecycle { Lifecycle.install() }
         if options.screenViews || options.sessionReplay {
