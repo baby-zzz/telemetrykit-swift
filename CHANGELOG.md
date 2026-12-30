@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-30
+
+### Added
+- the iPhone's volume buttons, crown turns and app_left
+
+### Fixed
+- an open watch screen hides the views of the screens beneath it
+- a watch screen with pushed pages no longer makes SwiftUI update without end
+
 ## [0.10.0] - 2026-12-30
 
 ### Added
