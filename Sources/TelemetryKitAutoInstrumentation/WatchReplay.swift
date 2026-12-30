@@ -149,12 +149,18 @@ enum WatchReplay {
     }
 }
 
+/// An object, not its id: with a plain value in the environment around a view that declares `navigationDestination`s, a pushed
+/// page made SwiftUI (watchOS 27) update the stack without end
+private final class WatchReplayScreenToken: Sendable {
+    let id = UUID()
+}
+
 private struct WatchReplayScreenKey: EnvironmentKey {
-    static let defaultValue: UUID? = nil
+    static let defaultValue: WatchReplayScreenToken? = nil
 }
 
 private extension EnvironmentValues {
-    var watchReplayScreen: UUID? {
+    var watchReplayScreen: WatchReplayScreenToken? {
         get { self[WatchReplayScreenKey.self] }
         set { self[WatchReplayScreenKey.self] = newValue }
     }
@@ -162,13 +168,13 @@ private extension EnvironmentValues {
 
 private struct WatchReplayScreenModifier: ViewModifier {
     let background: String?
-    @State private var id = UUID()
+    @State private var token = WatchReplayScreenToken()
 
     func body(content: Content) -> some View {
         content
-            .environment(\.watchReplayScreen, id)
-            .onAppear { WatchReplay.screenAppeared(id, background: background) }
-            .onDisappear { WatchReplay.screenDisappeared(id) }
+            .environment(\.watchReplayScreen, token)
+            .onAppear { WatchReplay.screenAppeared(token.id, background: background) }
+            .onDisappear { WatchReplay.screenDisappeared(token.id) }
     }
 
     static func hex(_ color: Color) -> String? {
@@ -188,13 +194,13 @@ private struct WatchReplayModifier: ViewModifier {
         content
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
                 frame = new
-                WatchReplay.update(key, mark: mark, frame: new, screen: screen)
+                WatchReplay.update(key, mark: mark, frame: new, screen: screen?.id)
             }
             .onChange(of: mark) { _, new in
-                if let frame { WatchReplay.update(key, mark: new, frame: frame, screen: screen) }
+                if let frame { WatchReplay.update(key, mark: new, frame: frame, screen: screen?.id) }
             }
             .onAppear {
-                if let frame { WatchReplay.update(key, mark: mark, frame: frame, screen: screen) }
+                if let frame { WatchReplay.update(key, mark: mark, frame: frame, screen: screen?.id) }
             }
             .onDisappear { WatchReplay.remove(key) }
     }
