@@ -122,6 +122,8 @@ struct ReplayClientTests {
         #expect(sessionBody["version"] as? String == "1.0.0")
         #expect(sessionBody["platform"] as? String == "ios")
         #expect(sessionBody["environment"] as? String == "development")
+        #expect(sessionBody["sdkName"] as? String == "telemetrykit-swift")
+        #expect(sessionBody["sdkVersion"] as? String == TelemetryKitInfo.version)
         #expect(sessionBody["formFactor"] as? String == ReplayDevice.current?.formFactor.rawValue)
         #expect(sessionBody["screenShape"] as? String == ReplayDevice.current?.screenShape?.rawValue)
 

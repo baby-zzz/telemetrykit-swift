@@ -36,6 +36,9 @@ public final class ReplayClient: @unchecked Sendable {
         var environment: String
         var formFactor: String?
         var screenShape: String?
+        /// This library, also when the app set its own `Configuration.sdk`
+        var sdkName = TelemetryKitInfo.name
+        var sdkVersion = TelemetryKitInfo.version
     }
 
     private struct SessionResponse: Decodable {
