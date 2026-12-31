@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-31
+
+### Added
+- marked views that stay above what appears later
+- the session request says which library version records
+
+### Fixed
+- texts and corners shrink with their view, a logo inside a spinner is kept
+
 ## [0.12.1] - 2026-12-31
 
 ### Fixed
