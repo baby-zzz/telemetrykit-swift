@@ -357,9 +357,9 @@ public extension View {
         background(ReplayMarker(role: role, id: id, blocked: blocked, icon: icon, checked: checked))
     }
 
-    /// The declaration watchOS needs (`text`, `style`), for views shared with a watch app: here they are read from the view itself.
+    /// The declaration watchOS needs (`text`, `style`, `above`), for views shared with a watch app: here they are read from the view itself.
     func telemetryReplay(_ role: WireframeRole = .text, id: String? = nil, blocked: Bool = false, icon: String? = nil,
-                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil) -> some View {
+                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil, above: Bool = false) -> some View {
         telemetryReplay(role, id: id, blocked: blocked, icon: icon, checked: checked)
     }
 
@@ -381,9 +381,9 @@ public extension View {
         self
     }
 
-    /// The declaration watchOS needs (`text`, `style`), for views shared with a watch app: here they are read from the view itself.
+    /// The declaration watchOS needs (`text`, `style`, `above`), for views shared with a watch app: here they are read from the view itself.
     func telemetryReplay(_ role: WireframeRole = .text, id: String? = nil, blocked: Bool = false, icon: String? = nil,
-                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil) -> some View {
+                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil, above: Bool = false) -> some View {
         telemetryReplay(role, id: id, blocked: blocked, icon: icon, checked: checked)
     }
 

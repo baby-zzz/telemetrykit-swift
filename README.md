@@ -300,6 +300,8 @@ Button { TelemetryTaps.record("start"); start() } label: { Text(title) }
 - **Covers.** Put `.telemetryReplayOccludes(.black)` on every screen, pushed page, sheet and full-screen cover: while it is open
   the replay shows only what is declared inside it. Without it, the views of the screen beneath show through.
 - **Text** is masked by the same rules as elsewhere: shown only when it is listed in `safeLabels`.
+- **Bars.** A title or a button that stays while the page scrolls beneath it takes `above: true`: the replay then draws it over
+  views that appeared later.
 - **Taps** are recorded where the app calls `TelemetryTaps.record(_:)`; no gesture is added to the view.
 - **Drags** are recorded from a `DragGesture(coordinateSpace: .global)` the app handles anyway: `TelemetryDrags.changed(from: value.startLocation, to: value.location)`
   in `onChanged`, `TelemetryDrags.ended(at: value.location)` in `onEnded`. Scrolling and the system's own swipes cannot be seen.

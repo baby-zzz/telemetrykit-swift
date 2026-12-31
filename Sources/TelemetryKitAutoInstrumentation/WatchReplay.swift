@@ -11,6 +11,8 @@ struct WatchReplayMark: Equatable, Sendable {
     var checked: Bool?
     var text: String?
     var style: WireframeStyle?
+    /// Drawn over everything else of its screen
+    var above = false
 }
 
 /// Platform-free half of the watchOS capture (tested on macOS): the marks on screen become one snapshot.
@@ -49,7 +51,7 @@ enum WatchReplayBuilder {
                          configuration: ReplayConfiguration) -> WireframeSnapshot? {
         guard width > 0, height > 0 else { return nil }
         let screen = WireframeRect(left: 0, top: 0, width: width, height: height)
-        let entries = placed.sorted { $0.order < $1.order }.compactMap { item in
+        let entries = stacked(placed).compactMap { item in
             entry(item, screen: screen, configuration: configuration)
         }
         var nextID = 2
@@ -57,6 +59,17 @@ enum WatchReplayBuilder {
                                    children: ReplayMarkerTree.buildNodes(from: entries, nextID: &nextID))
         return WireframeSnapshot(timestampMs: timestampMs, viewportWidth: Int(width.rounded()), viewportHeight: Int(height.rounded()),
                                  roots: [canvas], theme: .dark)
+    }
+
+    /// Bottom to top. A list's rows appear while it is scrolled, so a title they pass beneath cannot go by the order of appearance
+    private static func stacked(_ placed: [Placed]) -> [Placed] {
+        let highest = placed.map(\.order).max() ?? 0
+        return placed.map { item in
+            guard item.mark.above else { return item }
+            var item = item
+            item.order += highest + 1
+            return item
+        }.sorted { $0.order < $1.order }
     }
 
     private static func entry(_ item: Placed, screen: WireframeRect, configuration: ReplayConfiguration) -> ReplayMarkerEntry? {
@@ -222,10 +235,11 @@ public extension View {
 
     /// Declares this view with its text and look. The text is recorded only when it is one of `ReplayConfiguration.safeLabels`
     /// (or `id` is unmasked); otherwise the replay shows a bar.
+    /// `above`: drawn over the screen's other views, for a title or a button that a list scrolls beneath.
     func telemetryReplay(_ role: WireframeRole = .text, id: String? = nil, blocked: Bool = false, icon: String? = nil,
-                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil) -> some View {
+                         checked: Bool? = nil, text: String?, style: WireframeStyle? = nil, above: Bool = false) -> some View {
         modifier(WatchReplayModifier(mark: WatchReplayMark(role: role, id: id, blocked: blocked, icon: icon, checked: checked,
-                                                           text: text, style: style)))
+                                                           text: text, style: style, above: above)))
     }
 }
 

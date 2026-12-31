@@ -55,6 +55,16 @@ struct WatchReplayTests {
         }
     }
 
+    @Test func aTitleAboveStaysOverARowThatAppearedLater() throws {
+        let all = try nodes([
+            placed(WatchReplayMark(role: .text, id: "title", text: "On duty", above: true), (100, 30, 60, 20)),
+            placed(WatchReplayMark(role: .button, id: "row"), (2, 45, 194, 44), order: 7),
+        ], configuration())
+        let title = try #require(all.first { $0.identifier == "title" })
+        let row = try #require(all.first { $0.identifier == "row" })
+        #expect(title.zIndex > row.zIndex)
+    }
+
     @Test func whatIsScrolledOffTheScreenIsLeftOut() throws {
         let all = try nodes([placed(WatchReplayMark(role: .button, id: "below"), (10, 260, 178, 40))], configuration())
         #expect(all.count == 1)
