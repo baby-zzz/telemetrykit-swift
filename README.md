@@ -302,6 +302,8 @@ Button { TelemetryTaps.record("start"); start() } label: { Text(title) }
 - **Text** is masked by the same rules as elsewhere: shown only when it is listed in `safeLabels`.
 - **Bars.** A title or a button that stays while the page scrolls beneath it takes `above: true`: the replay then draws it over
   views that appeared later.
+- **Shrunk views.** watchOS draws rows at the screen's edge and pages that open smaller; the text size, corners and border of
+  the `style` shrink with the view, so give them as laid out.
 - **Taps** are recorded where the app calls `TelemetryTaps.record(_:)`; no gesture is added to the view.
 - **Drags** are recorded from a `DragGesture(coordinateSpace: .global)` the app handles anyway: `TelemetryDrags.changed(from: value.startLocation, to: value.location)`
   in `onChanged`, `TelemetryDrags.ended(at: value.location)` in `onEnded`. Scrolling and the system's own swipes cannot be seen.

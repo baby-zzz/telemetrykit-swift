@@ -133,7 +133,8 @@ enum ReplayMarkerTree {
     private static func insert(_ node: WireframeNode, into siblings: inout [WireframeNode]) -> InsertResult {
         var bestIndex: Int?
         var bestArea = Double.greatestFiniteMagnitude
-        for (index, candidate) in siblings.enumerated() where candidate.rect.contains(node.rect, tolerance: 2) {
+        // An icon is recorded without children: what lies inside one, such as a logo in a spinner, goes beside it
+        for (index, candidate) in siblings.enumerated() where candidate.role != .icon && candidate.rect.contains(node.rect, tolerance: 2) {
             let area = candidate.rect.width * candidate.rect.height
             if area < bestArea {
                 bestArea = area

@@ -24,6 +24,8 @@ enum WatchReplayBuilder {
         var order: Int
         /// The screen it is on (`telemetryReplayOccludes`); nil: on none that was declared
         var screen: UUID?
+        /// How large it is drawn, against how it was laid out: a page that opens and a row at the screen's edge are shrunk
+        var scale = 1.0
     }
 
     /// The screens that are open, the last one on top. Each hides everything that is not on it: a covered view keeps its
@@ -81,7 +83,9 @@ enum WatchReplayBuilder {
         let blocked = mark.blocked || [.image, .video, .webview].contains(mark.role) || configuration.blockedIdentifiers.contains(mark.id ?? "")
         var entry = ReplayMarkerEntry(markerID: item.order, role: mark.role, rect: rect, identifier: id, blocked: blocked,
                                       icon: blocked ? nil : mark.icon.flatMap(iconKey), zIndex: item.order, checked: mark.checked)
-        entry.style = mark.style
+        entry.style = mark.style.map { scaled($0, by: item.scale) }
+        // A line is about 1.25 times as high as its text: a lower one was shrunk to fit (`minimumScaleFactor`)
+        if mark.role == .text, let size = entry.style?.fontSize, rect.height < size { entry.style?.fontSize = rect.height / 1.25 }
         if !blocked, mark.role != .input, let text = mark.text {
             let found = ReplayText.classify(text, safeLabels: configuration.safeLabels, unmasked: configuration.unmaskedIdentifiers.matches(id))
             entry.label = found.label
@@ -89,6 +93,16 @@ enum WatchReplayBuilder {
             entry.textUnmasked = found.unmasked
         }
         return entry
+    }
+
+    /// Texts, corners and borders shrink with the view
+    private static func scaled(_ style: WireframeStyle, by scale: Double) -> WireframeStyle {
+        guard scale.isFinite, scale > 0, abs(scale - 1) > 0.01 else { return style }
+        var style = style
+        style.fontSize = style.fontSize.map { $0 * scale }
+        style.cornerRadius = style.cornerRadius.map { $0 * scale }
+        style.borderWidth = style.borderWidth.map { $0 * scale }
+        return style
     }
 
     private static func iconKey(_ raw: String) -> String? {
@@ -124,11 +138,11 @@ enum WatchReplay {
 
     static func install() { ReplayCaptureCoordinator.install() }
 
-    static func update(_ key: UUID, mark: WatchReplayMark, frame: CGRect, screen: UUID?) {
+    static func update(_ key: UUID, mark: WatchReplayMark, frame: CGRect, scale: Double, screen: UUID?) {
         let rect = WireframeRect(left: frame.minX, top: frame.minY, width: frame.width, height: frame.height)
         let order = placed[key]?.order ?? nextOrder
         if placed[key] == nil { nextOrder += 1 }
-        let new = WatchReplayBuilder.Placed(mark: mark, rect: rect, order: order, screen: screen)
+        let new = WatchReplayBuilder.Placed(mark: mark, rect: rect, order: order, screen: screen, scale: scale)
         guard placed[key] != new else { return }
         placed[key] = new
         ReplayCaptureCoordinator.scheduleCapture()
@@ -197,25 +211,33 @@ private struct WatchReplayScreenModifier: ViewModifier {
     }
 }
 
+private struct WatchReplayPlace: Equatable, Sendable {
+    let frame: CGRect
+    let laidOut: CGSize
+
+    var scale: Double { laidOut.height > 0 ? frame.height / laidOut.height : 1 }
+}
+
 private struct WatchReplayModifier: ViewModifier {
     let mark: WatchReplayMark
     @State private var key = UUID()
-    @State private var frame: CGRect?
+    @State private var placed: WatchReplayPlace?
     @Environment(\.watchReplayScreen) private var screen
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { new in
-                frame = new
-                WatchReplay.update(key, mark: mark, frame: new, screen: screen?.id)
+            .onGeometryChange(for: WatchReplayPlace.self) { WatchReplayPlace(frame: $0.frame(in: .global), laidOut: $0.size) } action: { new in
+                placed = new
+                update(mark)
             }
-            .onChange(of: mark) { _, new in
-                if let frame { WatchReplay.update(key, mark: new, frame: frame, screen: screen?.id) }
-            }
-            .onAppear {
-                if let frame { WatchReplay.update(key, mark: mark, frame: frame, screen: screen?.id) }
-            }
+            .onChange(of: mark) { _, new in update(new) }
+            .onAppear { update(mark) }
             .onDisappear { WatchReplay.remove(key) }
+    }
+
+    private func update(_ mark: WatchReplayMark) {
+        guard let placed else { return }
+        WatchReplay.update(key, mark: mark, frame: placed.frame, scale: placed.scale, screen: screen?.id)
     }
 }
 

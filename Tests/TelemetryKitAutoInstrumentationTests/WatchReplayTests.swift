@@ -65,6 +65,35 @@ struct WatchReplayTests {
         #expect(title.zIndex > row.zIndex)
     }
 
+    @Test func theTextAndCornersOfAShrunkViewShrinkWithIt() throws {
+        var item = placed(WatchReplayMark(role: .button, id: "arm", text: "On duty", style: WireframeStyle(cornerRadius: 22, fontSize: 16, fontWeight: 500)),
+                          (40, 100, 89, 26))
+        #expect(try nodes([item], configuration()).first { $0.identifier == "arm" }?.style?.fontSize == 16)
+        item.scale = 0.5
+        let style = try #require(try nodes([item], configuration()).first { $0.identifier == "arm" }?.style)
+        #expect(style.fontSize == 8 && style.cornerRadius == 11 && style.fontWeight == 500)
+        item.scale = 0
+        #expect(try nodes([item], configuration()).first { $0.identifier == "arm" }?.style?.fontSize == 16)
+    }
+
+    @Test func aTextShrunkToFitIsAsSmallAsItsLine() throws {
+        func size(_ height: Double) throws -> Double? {
+            try nodes([placed(WatchReplayMark(role: .text, id: "line", text: "On duty", style: WireframeStyle(fontSize: 14)), (10, 100, 80, height))],
+                      configuration()).first { $0.identifier == "line" }?.style?.fontSize
+        }
+        #expect(try size(17) == 14)
+        #expect(try size(34) == 14)
+        #expect(try size(12.5) == 10)
+    }
+
+    @Test func aLogoInsideASpinnerIsKeptBesideIt() throws {
+        let snapshot = try #require(WatchReplayBuilder.snapshot(of: [
+            placed(WatchReplayMark(role: .icon, icon: "spinner"), (70, 60, 62, 62)),
+            placed(WatchReplayMark(role: .icon, id: "logo"), (81, 71, 40, 40), order: 1),
+        ], width: 198, height: 242, background: "#000000", timestampMs: 1, configuration: configuration()))
+        #expect(snapshot.roots[0].children.map(\.identifier) == [nil, "logo"])
+    }
+
     @Test func whatIsScrolledOffTheScreenIsLeftOut() throws {
         let all = try nodes([placed(WatchReplayMark(role: .button, id: "below"), (10, 260, 178, 40))], configuration())
         #expect(all.count == 1)
